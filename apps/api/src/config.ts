@@ -4,7 +4,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_HOST: z.string().default('127.0.0.1'),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
-  WEB_ORIGIN: z.string().url().default('http://127.0.0.1:5173'),
+  WEB_ORIGIN: z.string().url().regex(/^https?:\/\//i).default('http://127.0.0.1:5173'),
   DATABASE_URL: z
     .string()
     .min(1)
@@ -27,8 +27,15 @@ const envSchema = z.object({
   SYNC_STALE_AFTER_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
 });
 
-export type ApiConfig = z.infer<typeof envSchema>;
+export type ApiConfig = ReturnType<typeof loadApiConfig>;
 
-export function loadApiConfig(env: Record<string, string | undefined> = process.env): ApiConfig {
-  return envSchema.parse(env);
+export function loadApiConfig(env: Record<string, string | undefined> = process.env) {
+  const config = envSchema.parse(env);
+  const url = new URL(config.WEB_ORIGIN);
+  const webOrigins = [url.origin];
+  if (config.NODE_ENV === 'development' && ['127.0.0.1', 'localhost'].includes(url.hostname)) {
+    url.hostname = url.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+    webOrigins.push(url.origin);
+  }
+  return { ...config, webOrigins };
 }

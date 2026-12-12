@@ -35,7 +35,7 @@ async function main() {
     db,
     secret: config.BETTER_AUTH_SECRET,
     baseUrl: config.BETTER_AUTH_URL,
-    trustedOrigins: [config.WEB_ORIGIN],
+    trustedOrigins: config.webOrigins,
   });
 
   const app = createApp({

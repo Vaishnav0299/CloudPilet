@@ -55,7 +55,7 @@ describe('CloudPilot API integration', () => {
     const registry = new ProviderRegistry();
     registry.register(new MockCloudProvider());
     const config = loadApiConfig({
-      NODE_ENV: 'test',
+      NODE_ENV: 'development',
       BETTER_AUTH_SECRET: 'test-only-32-byte-secret-value-123456',
       BETTER_AUTH_URL: 'http://127.0.0.1:3001',
       WEB_ORIGIN: 'http://127.0.0.1:5173',
@@ -65,7 +65,7 @@ describe('CloudPilot API integration', () => {
       db,
       secret: config.BETTER_AUTH_SECRET,
       baseUrl: config.BETTER_AUTH_URL,
-      trustedOrigins: [config.WEB_ORIGIN],
+      trustedOrigins: config.webOrigins,
     });
 
     app = createApp({
@@ -85,14 +85,27 @@ describe('CloudPilot API integration', () => {
   async function signUpAndGetCookie(name: string, email: string, password: string) {
     const res = await app.request('http://127.0.0.1:3001/api/auth/sign-up/email', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
       body: JSON.stringify({ name, email, password }),
     });
     expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
     const cookie = extractCookieHeader(getSetCookies(res));
     expect(cookie.length).toBeGreaterThan(0);
     return cookie;
   }
+
+  it('adds a same-port loopback alias only for a local development console', () => {
+    const origin = 'http://localhost:5180';
+    expect(loadApiConfig({ WEB_ORIGIN: origin }).webOrigins).toEqual([
+      origin,
+      'http://127.0.0.1:5180',
+    ]);
+    const production = loadApiConfig({ NODE_ENV: 'production', WEB_ORIGIN: origin });
+    expect(production.webOrigins).toEqual([origin]);
+    const hostedOrigin = 'https://console.example.test';
+    expect(loadApiConfig({ WEB_ORIGIN: hostedOrigin }).webOrigins).toEqual([hostedOrigin]);
+  });
 
   it('enforces authentication, workspace isolation, RBAC, idempotency, and zero-secret persistence', async () => {
     // 1. Unauthenticated request is rejected
@@ -320,7 +333,7 @@ describe('CloudPilot API integration', () => {
       db,
       secret: insecureConfig.BETTER_AUTH_SECRET,
       baseUrl: insecureConfig.BETTER_AUTH_URL,
-      trustedOrigins: [insecureConfig.WEB_ORIGIN],
+      trustedOrigins: insecureConfig.webOrigins,
     });
     const insecureApp = createApp({
       db,
@@ -427,7 +440,7 @@ describe('CloudPilot API integration', () => {
         db: cfDbSetup.db,
         secret: cfg.BETTER_AUTH_SECRET,
         baseUrl: cfg.BETTER_AUTH_URL,
-        trustedOrigins: [cfg.WEB_ORIGIN],
+        trustedOrigins: cfg.webOrigins,
       });
       const cfApp = createApp({
         db: cfDbSetup.db,
