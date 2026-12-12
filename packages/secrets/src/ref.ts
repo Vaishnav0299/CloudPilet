@@ -1,0 +1,82 @@
+import { AppError } from '@cloudpilot/shared';
+
+const SAFE_SEGMENT = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export interface ParsedSecretRef {
+  scheme: 'openbao';
+  mount: string;
+  keyPath: string;
+  workspaceId: string;
+  accountId: string;
+}
+
+export function buildSecretRef(options: {
+  mount?: string;
+  workspaceId: string;
+  accountId: string;
+}): string {
+  const mount = options.mount ?? 'secret';
+  if (!SAFE_SEGMENT.test(mount)) {
+    throw new AppError({
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+      message: 'Invalid secret store mount name',
+    });
+  }
+  if (!SAFE_SEGMENT.test(options.workspaceId) || !SAFE_SEGMENT.test(options.accountId)) {
+    throw new AppError({
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+      message: 'Invalid workspace or account identifier for secret reference',
+    });
+  }
+  return `openbao://${mount}/workspaces/${options.workspaceId}/accounts/${options.accountId}`;
+}
+
+export function parseSecretRef(secretRef: string): ParsedSecretRef {
+  let parsed: URL;
+  try {
+    parsed = new URL(secretRef);
+  } catch {
+    throw new AppError({
+      code: 'SECRET_STORE_ERROR',
+      statusCode: 500,
+      message: 'Malformed secret reference URI',
+    });
+  }
+
+  if (parsed.protocol !== 'openbao:') {
+    throw new AppError({
+      code: 'SECRET_STORE_ERROR',
+      statusCode: 500,
+      message: 'Unsupported secret reference scheme',
+    });
+  }
+
+  const mount = parsed.hostname;
+  const parts = parsed.pathname.replace(/^\/+/, '').split('/');
+  if (
+    !SAFE_SEGMENT.test(mount) ||
+    parts.length !== 4 ||
+    parts[0] !== 'workspaces' ||
+    parts[2] !== 'accounts' ||
+    !parts[1] ||
+    !parts[3] ||
+    !SAFE_SEGMENT.test(parts[1]) ||
+    !SAFE_SEGMENT.test(parts[3])
+  ) {
+    throw new AppError({
+      code: 'SECRET_STORE_ERROR',
+      statusCode: 500,
+      message: 'Invalid secret reference path structure',
+    });
+  }
+
+  return {
+    scheme: 'openbao',
+    mount,
+    workspaceId: parts[1],
+    accountId: parts[3],
+    keyPath: `workspaces/${parts[1]}/accounts/${parts[3]}`,
+  };
+}

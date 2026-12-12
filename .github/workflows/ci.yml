@@ -1,0 +1,147 @@
+name: CloudPilot CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Build, and Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint monorepo
+        run: pnpm lint
+
+      - name: Typecheck monorepo
+        run: pnpm check-types
+
+      - name: Build packages and apps
+        run: pnpm build
+
+      - name: Run unit and integration tests
+        run: pnpm test
+
+  e2e:
+    name: Playwright End-to-End Smoke
+    needs: verify
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: cloudpilot
+          POSTGRES_PASSWORD: cloudpilot_dev_password
+          POSTGRES_DB: cloudpilot
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U cloudpilot -d cloudpilot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      openbao:
+        image: openbao/openbao:2.1
+        env:
+          BAO_DEV_ROOT_TOKEN_ID: dev-only-root-token
+          BAO_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+        ports:
+          - 8200:8200
+
+    env:
+      DATABASE_URL: postgresql://cloudpilot:cloudpilot_dev_password@127.0.0.1:5433/cloudpilot
+      REDIS_URL: redis://127.0.0.1:6379
+      OPENBAO_ADDR: http://127.0.0.1:8200
+      OPENBAO_TOKEN: dev-only-root-token
+      OPENBAO_SECURITY_MODE: dev
+      BETTER_AUTH_SECRET: ci-only-better-auth-secret-32chars
+      BETTER_AUTH_URL: http://127.0.0.1:3001
+      WEB_ORIGIN: http://127.0.0.1:5173
+      PORT: "3001"
+      HOST: 127.0.0.1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages and apps
+        run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @cloudpilot/web exec playwright install --with-deps chromium
+
+      - name: Wait for OpenBao health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8200/v1/sys/health >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "OpenBao did not become ready in time"
+          exit 1
+
+      - name: Apply PostgreSQL migrations
+        run: pnpm --filter @cloudpilot/db db:migrate
+
+      - name: Run Playwright E2E suite
+        run: |
+          node apps/api/dist/index.js &
+          API_PID=$!
+          node apps/worker/dist/index.js &
+          WORKER_PID=$!
+          pnpm --filter @cloudpilot/web dev &
+          WEB_PID=$!
+          trap "kill $API_PID $WORKER_PID $WEB_PID 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3001/health >/dev/null && curl -sf http://127.0.0.1:5173 >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          pnpm --filter @cloudpilot/web test:e2e

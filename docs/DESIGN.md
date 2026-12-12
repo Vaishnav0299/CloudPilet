@@ -1,0 +1,30 @@
+# CloudPilot Console Design Specification
+
+## Design Read and Dials
+Reading this as: an enterprise multi-cloud operations console for platform and infrastructure engineers, in a restrained high-density technical workspace style, dial `ENERGY 1 / RHYTHM 1 / MOTION 1`.
+
+- **ENERGY 1 (Calm)**: High signal density, neutral surfaces, minimal visual noise, no promotional hero treatments.
+- **RHYTHM 1 (Uniform)**: Deliberately consistent operational layout across resource, account, sync, and audit screens so engineers locate controls predictably.
+- **MOTION 1 (Hover/Focus Only)**: Transitions limited to crisp hover, active, and focus-ring states; zero continuous loops, pulses, or decorative entrance animations; disabled under `prefers-reduced-motion: reduce`.
+
+## Visual Identity Decisions (Written Reasons per R-31)
+- **Wordmark (`CloudPilot`)**: Plain typographic mark paired with workspace badge (`[LOGO]` replaced by clean text wordmark per R-23) to avoid fabricated decorative graphics.
+- **Palette (2 core neutrals + 1 deliberate accent, per R-29)**:
+  - Light canvas `#F8FAFC` + white table/card surface `#FFFFFF` + slate ink `#0F172A` (ratio `17.06:1` / `17.85:1`) for daylight legibility during extended table review.
+  - Dark canvas `#0B1120` + surface `#111827` + slate-200 ink `#E2E8F0` (ratio `15.27:1` / `14.39:1`) with a persistent Light/Dark toggle in the header (R-21, R-34).
+  - Primary Accent: `#0F766E` with `#FFFFFF` text (`5.47:1`) in Light mode; `#2DD4BF` with `#042F2E` text (`7.77:1`) in Dark mode. Used exclusively for primary actions (connect account, trigger sync, active navigation state) so interactive focus stays clear.
+  - Input & interactive borders: `#64748B` against `#FFFFFF` (`4.76:1`) in Light mode and `#64748B` against `#111827` (`3.73:1`) in Dark mode, satisfying WCAG 1.4.11 non-text contrast (`>= 3:1`).
+  - Semantic status badges always pair a border/background tint, explicit icon, and text label (never color alone):
+    - Healthy/Connected: `#047857` on `#ECFDF5` (`5.21:1` light), `#6EE7B7` on `#022C22` (`9.94:1` dark).
+    - Stale/Warning: `#92400E` on `#FFFBEB` (`6.84:1` light), `#FCD34D` on `#451A03` (`10.39:1` dark).
+    - Error/Disconnected/Denied: `#B91C1C` on `#FEF2F2` (`5.91:1` light), `#FCA5A5` on `#450A0A` (`8.51:1` dark).
+- **Typography**: System UI sans stack (`"IBM Plex Sans", "Segoe UI", system-ui, sans-serif`) for operational labels and compact prose; monospace (`"IBM Plex Mono", ui-monospace, monospace`) strictly for IDs, secret references, regions, and timestamps where fixed-width alignment aids column scanning.
+- **Border Radius and Elevation**: Sharp `6px` (`--radius-md`) for panels, inputs, and buttons; `4px` for compact status tags; flat `1px` borders instead of diffuse drop shadows except modal dialogs and popovers where elevation separates overlay layers from the workspace canvas.
+- **Navigation Shell**: Collapsible left rail (`240px` expanded, `64px` icon-only with `aria-expanded` toggle and accessible tooltips/labels) on desktop; top mobile header with a `Menu` drawer trigger (`>= 44x44px` tap target, `Escape` closes and restores focus) on small screens.
+- **Required Operational States**:
+  - `loading`: Explicit contextual copy explaining what data is fetching.
+  - `empty`: States why the table has no records and shows the authorized action (`Connect cloud account`) or explains read-only role restrictions.
+  - `error`: Displays structured error code, cause, and retry action.
+  - `disconnected`: Account badge + alert when credential validation failed, offering reconnect action for admins.
+  - `permission-denied`: Dedicated 403 panel specifying required permission and current workspace role.
+  - `stale-data`: Non-blocking warning bar showing elapsed time since `lastSyncedAt` with an immediate `Sync now` button for `operator+` roles.

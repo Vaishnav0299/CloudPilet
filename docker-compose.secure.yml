@@ -1,0 +1,37 @@
+name: cloudpilot-secure
+
+services:
+  openbao-secure:
+    image: openbao/openbao:2.1
+    container_name: cloudpilot-openbao-secure
+    restart: unless-stopped
+    command:
+      - server
+      - -config=/openbao/custom-config/openbao.hcl
+    cap_add:
+      - IPC_LOCK
+    ports:
+      - "127.0.0.1:${OPENBAO_SECURE_PORT:-8202}:8200"
+    volumes:
+      - ./infra/openbao/config:/openbao/custom-config:ro
+      - ./infra/openbao/certs:/openbao/certs:ro
+      - ./infra/openbao/policies:/openbao/policies:ro
+      - cloudpilot_openbao_secure_data:/openbao/file
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/openbao/certs/ca.crt bao status >/dev/null 2>&1 || test $$? -eq 2",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - cloudpilot_secure
+
+volumes:
+  cloudpilot_openbao_secure_data:
+
+networks:
+  cloudpilot_secure:
+    driver: bridge

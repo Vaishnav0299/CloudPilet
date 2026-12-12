@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Build and cache outputs
+dist/
+build/
+.turbo/
+.vite/
+*.tsbuildinfo
+.eslintcache
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# OpenBao runtime certificates, unseal keys, AppRole secrets, data, and snapshots
+infra/openbao/certs/
+infra/openbao/secrets/
+infra/openbao/data/
+*.unseal.json
+*.approle.json
+*.pem
+*.key
+*.crt
+*.csr
+*.srl
+*.snap
+
+# Test reports and logs
+*.log
+coverage/
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
+# OS artifacts
+.DS_Store
+Thumbs.db

@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { OpenBaoSecretStore, buildSecretRef } from '../../../packages/secrets/dist/index.js';
+import { REPO_ROOT, SECURE_ADDR, SECRETS_DIR, parseEnvFile, tlsRequest } from './tls-http.mjs';
+
+async function main() {
+  const apiEnv = parseEnvFile(resolve(SECRETS_DIR, 'api.env'));
+  const workerEnv = parseEnvFile(resolve(SECRETS_DIR, 'worker.env'));
+  const initMaterial = JSON.parse(readFileSync(resolve(SECRETS_DIR, 'init.json'), 'utf8'));
+
+  const apiStore = new OpenBaoSecretStore({
+    address: apiEnv.OPENBAO_ADDR,
+    roleId: apiEnv.OPENBAO_ROLE_ID,
+    secretId: apiEnv.OPENBAO_SECRET_ID,
+    caCertPath: apiEnv.OPENBAO_CACERT,
+    securityMode: 'hardened',
+  });
+
+  const workerStore = new OpenBaoSecretStore({
+    address: workerEnv.OPENBAO_ADDR,
+    roleId: workerEnv.OPENBAO_ROLE_ID,
+    secretId: workerEnv.OPENBAO_SECRET_ID,
+    caCertPath: workerEnv.OPENBAO_CACERT,
+    securityMode: 'hardened',
+  });
+
+  // 1. Verify runtime AppRole posture (TLS + initialized + unsealed + non-root)
+  const apiPosture = await apiStore.getRealProviderReadiness();
+  assert.equal(apiPosture.ready, true, `API store readiness failed: ${apiPosture.reason}`);
+  assert.equal(apiPosture.tlsEnabled, true);
+  assert.equal(apiPosture.rootTokenProhibitedOk, true);
+
+  // 2. Verify root token is rejected by hardened runtime guardrails
+  const forbiddenRootStore = new OpenBaoSecretStore({
+    address: apiEnv.OPENBAO_ADDR,
+    token: initMaterial.root_token,
+    caCertPath: apiEnv.OPENBAO_CACERT,
+    securityMode: 'hardened',
+  });
+  await assert.rejects(() => forbiddenRootStore.assertRuntimePolicy(), /root token/i);
+
+  // 3. Write secret with API AppRole, verify Worker AppRole can read it
+  const ref = buildSecretRef({
+    workspaceId: 'ws_hardening_test',
+    accountId: 'acc_persist_check',
+  });
+  await apiStore.putSecret(ref, { apiToken: 'verify-secret-persistence-123' });
+  const workerLoaded = await workerStore.getSecret(ref);
+  assert.equal(workerLoaded.apiToken, 'verify-secret-persistence-123');
+
+  // 4. Verify unauthorized secret operations fail cleanly with 403
+  await assert.rejects(
+    () => workerStore.putSecret(ref, { apiToken: 'unauthorized-write' }),
+    (err) => err?.code === 'SECRET_PERMISSION_DENIED' && err?.statusCode === 403,
+  );
+  await assert.rejects(
+    () => workerStore.deleteSecret(ref),
+    (err) => err?.code === 'SECRET_PERMISSION_DENIED' && err?.statusCode === 403,
+  );
+
+  // Verify unauthenticated / arbitrary wrong token gets denied
+  const badStore = new OpenBaoSecretStore({
+    address: apiEnv.OPENBAO_ADDR,
+    token: 'hvs.invalid-unauthorized-token',
+    caCertPath: apiEnv.OPENBAO_CACERT,
+    securityMode: 'hardened',
+  });
+  await assert.rejects(() => badStore.getSecret(ref), (err) => err?.statusCode === 403);
+
+  // 5. Restart persistent container -> confirm sealed -> unseal -> verify secret survives
+  const restart = spawnSync(
+    'docker-compose',
+    ['-p', 'cloudpilot-secure', '-f', 'docker-compose.secure.yml', 'restart', 'openbao-secure'],
+    {
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+    },
+  );
+  assert.equal(restart.status, 0, 'Failed to restart cloudpilot-openbao-secure container');
+
+  let sealedDetected = false;
+  for (let i = 0; i < 30; i++) {
+    try {
+      const health = await tlsRequest('/v1/sys/health');
+      if (health.status === 503 && health.json()?.sealed === true) {
+        sealedDetected = true;
+        break;
+      }
+    } catch {
+      // Container TLS listener restarting
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  assert.equal(sealedDetected, true, 'Expected restarted OpenBao to enter sealed state before manual unseal');
+
+  execFileSync(process.execPath, ['infra/openbao/scripts/unseal.mjs'], {
+    cwd: REPO_ROOT,
+    stdio: 'inherit',
+  });
+
+  // 6. Confirm previously written secret persists after restart + unseal, then clean up
+  const afterRestart = await apiStore.getSecret(ref);
+  assert.equal(afterRestart.apiToken, 'verify-secret-persistence-123');
+  await apiStore.deleteSecret(ref);
+
+  console.log(
+    `Hardened OpenBao verification PASSED at ${SECURE_ADDR}: AppRole TLS auth ok, root token rejected, unauthorized worker write/delete denied (403), secret persisted across restart & unseal.`,
+  );
+}
+
+main().catch((err) => {
+  console.error('Hardened OpenBao verification FAILED:', err);
+  process.exit(1);
+});

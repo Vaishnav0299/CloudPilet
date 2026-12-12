@@ -1,0 +1,32 @@
+{
+  "name": "@cloudpilot/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx watch src/index.ts",
+    "lint": "eslint -c ../../eslint.config.mjs . --max-warnings 0",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cloudpilot/db": "workspace:*",
+    "@cloudpilot/provider-core": "workspace:*",
+    "@cloudpilot/providers-cloudflare": "workspace:*",
+    "@cloudpilot/providers-mock": "workspace:*",
+    "@cloudpilot/secrets": "workspace:*",
+    "@cloudpilot/shared": "workspace:*",
+    "bullmq": "^5.45.0",
+    "dotenv": "^16.4.7",
+    "ioredis": "^5.6.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
+  }
+}
