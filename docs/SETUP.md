@@ -2,7 +2,7 @@
 
 ## Install and configure
 
-Use Node.js 22 or newer, pnpm 10.0.0 from the root package manifest and Docker Compose. The local hardened scripts also require the `docker-compose` executable and OpenSSL in PATH or Git for Windows. Run commands in the repository root. Keep the existing pnpm lockfile.
+Use Node.js 22 or newer, pnpm 10.0.0 from the root package manifest and Docker Compose. The local hardened scripts also require the Docker Compose plugin and OpenSSL in PATH or Git for Windows. Run commands in the repository root. Keep the existing pnpm lockfile.
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
@@ -21,7 +21,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Wait for the services to become healthy. For a new database, apply the two existing migrations. Check that `DATABASE_URL` and any `DIRECT_DATABASE_URL` target the intended database first. The migration tool prefers the direct URL. An existing up-to-date database needs no schema change for this milestone.
+Wait for the services to become healthy. For a new database, apply the three migrations. Check that `DATABASE_URL` and any `DIRECT_DATABASE_URL` target the intended database first. The migration tool prefers the direct URL. A Phase 2 installation also needs the additive `0002_operation_foundation` migration. Back up the target before upgrading.
 
 ```powershell
 pnpm db:migrate
@@ -63,6 +63,39 @@ In another PowerShell session check the API.
 
 Expect `postgres`, `redisQueue` and `secrets` to report `ok`. For Cloudflare also check `secretsMode=hardened`, `secretsTls=True` and the provider's readiness in **Cloud Accounts**. Follow the [account and token instructions](providers/CLOUDFLARE.md). The first sync starts automatically.
 
+## Mock management
+
+Use separate local PostgreSQL and Redis instances for the simulator. Run the following from the repository root after verifying that both database URLs point to the intended **disposable local database**. Ensure `.env` exists and dependencies are installed as described above.
+
+```powershell
+docker compose up -d postgres redis
+pnpm build
+pnpm db:migrate
+```
+
+For a fresh isolated installation only, use `node infra/openbao/scripts/bootstrap.mjs` to create the three local roles. On an existing installation, follow [the role upgrade and mount guidance](security/OPENBAO_HARDENING.md). An older two-role configuration lacks management access. Do not bootstrap over missing storage.
+
+In the first PowerShell session start the console, API and inventory worker.
+
+```powershell
+$env:CLOUDPILOT_USE_APPROLE = 'true'
+pnpm dev
+```
+
+In a second clean PowerShell session run the dedicated operations worker.
+
+```powershell
+$env:CLOUDPILOT_USE_APPROLE = 'true'
+pnpm operations
+```
+
+The second process uses `operations.env`. For an installed build with isolated process credentials, run `node apps/worker/dist/operations.js` with the operations role and the same database and Redis connection. The inventory process remains independent. Keep these secrets out of Vite configuration.
+
+1. Sign in to a test workspace. Create a **Mock Cloud** sandbox account with a dummy inventory token and wait for a successful sync.
+2. Under **Management access**, choose **Enable access**. The simulator issues a separate one-hour credential. It needs no real cloud permissions.
+3. Open **Compute → Inspect → Stop server** on an active server. Preview and confirm the simulation. A single owner must have signed in within five minutes and must confirm again in **Approval requests**. For multiple members, use a different owner or admin.
+4. Review the events in **Operations history**. Inspect the stopped instance to simulate a start. The interrupted scenario lets you test reconciliation. [Operations guide](RESOURCE_ACTIONS.md)
+
 ## Operation and troubleshooting
 
 - Open [the Vite console](http://127.0.0.1:5173) and stay on one host while signing in. In development, the API accepts `localhost` and `127.0.0.1` on the same configured loopback port. For an invalid origin, check `WEB_ORIGIN`, `BETTER_AUTH_URL` and `VITE_API_URL`, then restart the services.
@@ -82,5 +115,7 @@ Run the following against a running disposable stack only. The suite registers u
 ```powershell
 pnpm --filter @cloudpilot/web test:e2e
 ```
+
+To include the management flow, set `$env:TEST_MANAGEMENT = 'true'` in the test shell only when all three roles and both workers are running against disposable services. Use `PHASE3_EVIDENCE` for an optional absolute screenshot path. Run `pnpm --filter @cloudpilot/web test:e2e --workers=1`.
 
 The [CI workflow](../.github/workflows/ci.yml) shows the test services and commands for a clean runner. The OpenBao verification script restarts the hardened service. Run it only in an isolated environment or an authorized maintenance window.

@@ -47,7 +47,7 @@ export class ApiClientError extends Error {
   }
 }
 
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
     credentials: 'include',
@@ -196,6 +196,7 @@ export const api = {
     params: {
       providerId?: ProviderId;
       cloudAccountId?: string;
+      area?: string;
       kind?: CloudResourceKind;
       providerResourceType?: string;
       status?: CloudResourceStatus;
@@ -212,6 +213,7 @@ export const api = {
     query.set('limit', String(params.limit ?? 25));
     if (params.providerId) query.set('providerId', params.providerId);
     if (params.cloudAccountId) query.set('cloudAccountId', params.cloudAccountId);
+    if (params.area) query.set('area', params.area);
     if (params.kind) query.set('kind', params.kind);
     if (params.providerResourceType) query.set('providerResourceType', params.providerResourceType);
     if (params.status) query.set('status', params.status);

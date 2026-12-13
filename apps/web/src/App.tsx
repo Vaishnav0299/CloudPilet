@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AuthScreen } from '@/components/AuthScreen';
-import { ConsoleShell, type NavSection } from '@/components/ConsoleShell';
+import { ConsoleShell, areas, type ManagementSection, type NavSection } from '@/components/ConsoleShell';
 import { ResourcesView } from '@/components/ResourcesView';
 import { ErrorPanel, LoadingPanel } from '@/components/StateViews';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { authClient, useSession } from '@/lib/auth-client';
 
+const Management = lazy(() => import('@/components/Management'));
 const CloudAccountsView = lazy(() => import('@/components/CloudAccountsView').then((m) => ({ default: m.CloudAccountsView })));
 const operations = () => import('@/components/OperationsViews');
 const AuditLogView = lazy(() => operations().then((m) => ({ default: m.AuditLogView })));
@@ -264,9 +265,14 @@ function AuthenticatedConsole({
         {section === 'settings' && (
           <WorkspaceSettings workspace={activeWorkspace} theme={theme} onToggleTheme={onToggleTheme} />
         )}
-        {section === 'resources' && (
+        {['operations','approvals','protections','access','policies'].includes(section) && (
+          <Management key={section} workspaceId={activeWorkspace.id} section={section as ManagementSection}
+            role={activeWorkspace.role} userId={sessionData.user.id} />
+        )}
+        {(section === 'resources' || section in areas) && (
           <ResourcesView
-            key={`${activeWorkspace.id}-${inventoryAccountId}`}
+            key={`${activeWorkspace.id}-${inventoryAccountId}-${section}`}
+            area={section in areas ? section as keyof typeof areas : undefined}
             workspaceId={activeWorkspace.id}
             role={activeWorkspace.role}
             initialAccountId={inventoryAccountId}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { OpenBaoSecretStore, buildSecretRef } from '../../../packages/secrets/dist/index.js';
+import { OpenBaoSecretStore, buildSecretRef, managementRef } from '../../../packages/secrets/dist/index.js';
 import { REPO_ROOT, SECURE_ADDR, SECRETS_DIR, parseEnvFile, tlsRequest } from './tls-http.mjs';
 
 async function main() {
@@ -54,6 +54,25 @@ async function main() {
   const workerLoaded = await workerStore.getSecret(ref);
   assert.equal(workerLoaded.apiToken, 'verify-secret-persistence-123');
 
+  const ops = parseEnvFile(resolve(SECRETS_DIR, 'operations.env'));
+  const operations = new OpenBaoSecretStore({
+    address: ops.OPENBAO_ADDR, expectedPolicy: 'cloudpilot-operations', securityMode: 'hardened',
+    roleId: ops.OPENBAO_ROLE_ID, secretId: ops.OPENBAO_SECRET_ID, caCertPath: ops.OPENBAO_CACERT,
+  });
+  await operations.assertRuntimePolicy();
+  const management = managementRef('ws_hardening_test', randomUUID());
+  const denied = (err) => err?.statusCode === 403;
+  await apiStore.putSecret(management, { sentinel: 'operations' });
+  assert.equal((await operations.getSecret(management)).sentinel, 'operations');
+  await assert.rejects(apiStore.getSecret(management), denied);
+  await assert.rejects(workerStore.getSecret(management), denied);
+  await assert.rejects(operations.getSecret(ref), denied);
+  await assert.rejects(operations.putSecret(management, {}), denied);
+  await assert.rejects(operations.deleteSecret(management), denied);
+  await apiStore.deleteSecret(management);
+  await assert.rejects(operations.getSecret(management), (err) => err?.statusCode === 404);
+  console.log('Operations policy separation and credential purge passed');
+
   // 4. Verify unauthorized secret operations fail cleanly with 403
   await assert.rejects(
     () => workerStore.putSecret(ref, { apiToken: 'unauthorized-write' }),
@@ -75,8 +94,8 @@ async function main() {
 
   // 5. Restart persistent container -> confirm sealed -> unseal -> verify secret survives
   const restart = spawnSync(
-    'docker-compose',
-    ['-p', 'cloudpilot-secure', '-f', 'docker-compose.secure.yml', 'restart', 'openbao-secure'],
+    'docker',
+    ['compose', '-p', 'cloudpilot-secure', '-f', 'docker-compose.secure.yml', 'restart', 'openbao-secure'],
     {
       cwd: REPO_ROOT,
       stdio: 'inherit',

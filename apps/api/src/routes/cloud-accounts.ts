@@ -1,3 +1,5 @@
+import { accountCredentialRefs, resourceLocks } from '@cloudpilot/db';
+import { managementRef } from '@cloudpilot/secrets';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, count, desc, eq, inArray, isNull, cloudAccounts, cloudResources, syncRuns } from '@cloudpilot/db';
 import { ProviderError, type CloudProviderAdapter } from '@cloudpilot/provider-core';
@@ -853,6 +855,18 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
       await ensureSecureSecretsForProvider(deps.secretStore, deps.registry.get(account.providerId));
       assertAccountSecretRef(account);
       await deps.db.transaction(async (tx) => {
+        await tx.select({ id: cloudAccounts.id }).from(cloudAccounts)
+          .where(and(eq(cloudAccounts.id, accountId), eq(cloudAccounts.workspaceId, ws.workspaceId))).for('update');
+        const [locked] = await tx.select().from(resourceLocks).where(and(
+          eq(resourceLocks.workspaceId, ws.workspaceId), eq(resourceLocks.accountId, accountId)));
+        if (locked) throw new AppError({ code: 'CONFLICT', statusCode: 409, message: 'Resolve the pending operation before disconnecting.' });
+        const [access] = await tx.select().from(accountCredentialRefs).where(and(
+          eq(accountCredentialRefs.workspaceId, ws.workspaceId), eq(accountCredentialRefs.accountId, accountId)));
+        if (access?.secretRef) {
+          const readiness = await deps.secretStore.getRealProviderReadiness();
+          if (!readiness.ready) throw new AppError({ code: 'SECURE_SECRETS_REQUIRED', statusCode: 503, message: 'Restore hardened OpenBao before disconnecting.' });
+          await deps.secretStore.deleteSecret(managementRef(ws.workspaceId, accountId));
+        }
         const [removed] = await tx.delete(cloudAccounts).where(and(
           eq(cloudAccounts.id, accountId), eq(cloudAccounts.workspaceId, ws.workspaceId),
           eq(cloudAccounts.credentialVersion, account.credentialVersion),

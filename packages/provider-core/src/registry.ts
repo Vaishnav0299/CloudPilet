@@ -87,6 +87,10 @@ export class ProviderRegistry {
         message: `Provider adapter already registered: ${adapter.providerId}`,
       });
     }
+    const actions = adapter.management?.definitions ?? [];
+    if (new Set(actions.map(action => action.id)).size !== actions.length) {
+      throw new AppError({ code: 'CONFLICT', statusCode: 409, message: 'Duplicate provider action' });
+    }
     this.adapters.set(adapter.providerId, adapter);
   }
 

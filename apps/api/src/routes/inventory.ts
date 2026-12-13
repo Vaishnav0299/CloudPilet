@@ -34,6 +34,7 @@ import { requireAuth, requireWorkspacePermission } from '../middleware/auth-rbac
 import { isAccountStale } from './cloud-accounts.js';
 
 const resourcesQuerySchema = paginationQuerySchema.extend({
+  area: z.enum(['compute','storage','databases','networking','dns','applications']).optional(),
   providerId: providerIdSchema.optional(),
   cloudAccountId: z.string().min(1).optional(),
   kind: cloudResourceKindSchema.optional(),
@@ -109,6 +110,18 @@ export function createInventoryRouter(deps: AppDeps): Hono<AppEnv> {
       const offset = decodeOffsetCursor(query.cursor);
 
       const conditions = [eq(cloudResources.workspaceId, ws.workspaceId)];
+      if (query.area) {
+        const { kind, providerResourceType } = cloudResources;
+        const areas = {
+          compute: eq(kind, 'compute_instance'),
+          storage: sql`${kind} in ('object_storage','block_storage')`,
+          databases: eq(kind, 'database'),
+          networking: sql`${kind} in ('network','firewall','public_ip','load_balancer') and ${providerResourceType} is distinct from 'cloudflare.dns_record'`,
+          dns: sql`(${kind} = 'dns_zone' or ${providerResourceType} = 'cloudflare.dns_record')`,
+          applications: sql`${kind} in ('serverless_function','application_hosting','message_queue','container','kubernetes')`,
+        };
+        conditions.push(areas[query.area]);
+      }
       if (query.providerId) {
         conditions.push(eq(cloudResources.providerId, query.providerId));
       }

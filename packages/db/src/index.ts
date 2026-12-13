@@ -14,3 +14,4 @@ export {
   or,
   sql,
 } from 'drizzle-orm';
+export * from './operations.js';

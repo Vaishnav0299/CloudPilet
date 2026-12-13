@@ -8,8 +8,9 @@ The secure Compose project uses Raft storage at `/openbao/file` and publishes th
 
 | Service | Required policy | Credential access |
 | --- | --- | --- |
-| API | [cloudpilot-api](../../infra/openbao/policies/api-policy.hcl) | Create, read, update and delete workspace credentials. Delete KV metadata to purge versions. |
+| API | [cloudpilot-api](../../infra/openbao/policies/api-policy.hcl) | Create, read, update and delete workspace credentials. Delete KV metadata to purge versions. Issue, replace and purge management credentials without reading them. |
 | Worker | [cloudpilot-worker](../../infra/openbao/policies/worker-policy.hcl) | Read workspace credentials. Writes and deletes are denied. |
+| Operations | [cloudpilot-operations](../../infra/openbao/policies/operations-policy.hcl) | Read `secret/data/management/*` only. Inventory reads, writes and deletes are denied. |
 
 Each service checks its token with `lookup-self`. The required policy may appear alongside `default`. A root token, missing policy, switched service role, unexpected extra policy or insecure endpoint blocks hardened startup. Provider readiness also requires an initialized, unsealed vault. OpenBao policies cover the workspace path prefix. CloudPilot enforces tenant membership and verifies each credential reference against workspace and account IDs.
 
@@ -25,8 +26,14 @@ node infra/openbao/scripts/bootstrap.mjs
 Bootstrap generates TLS material under `infra/openbao/certs`, starts the secure project, initializes Raft with three unseal shares and threshold two, unseals it and installs the runtime roles. A newly created `secret/` KV v2 mount is configured for one retained version. Existing mounts retain their settings. Check existing retention before rotating a previously stored secret. If an empty store is detected alongside an existing `init.json`, initialization stops. Check the project name and data mount before proceeding.
 
 - Protect `infra/openbao/secrets/init.json` immediately. It contains the bootstrap root token and all unseal shares. In production, separate the shares between custodians, delegate backup and recovery access and revoke the bootstrap token after provisioning. Never put operator material in the runtime environment.
-- Restrict `api.env` and `worker.env` to their respective service identities. The local bootstrap issues reusable secret IDs. In a deployed environment provide separate credentials through the deployment's secret manager and rotate those IDs regularly.
+- Restrict `api.env`, `worker.env` and `operations.env` to their respective service identities. The local bootstrap issues reusable secret IDs. In a deployed environment provide separate credentials through the deployment's secret manager and rotate those IDs regularly.
 - Use the [runtime setup](../SETUP.md#cloudflare-with-hardened-openbao) to start the local services. Verify that each generated `OPENBAO_CACERT` still resolves after moving a checkout. Maintain TLS verification.
+
+## Upgrade a two-role installation
+
+Verify the existing storage, mounts, TLS trust and backups first. During authorized maintenance use an operator identity to apply the [API policy](../../infra/openbao/policies/api-policy.hcl) and [operations policy](../../infra/openbao/policies/operations-policy.hcl) under their respective policy names. The inventory policy stays unchanged. Create a third AppRole with only `cloudpilot-operations`, a one-hour token TTL and a 24-hour maximum. Supply its role ID, separate secret ID, hardened HTTPS address and CA path to the operations process alone. Keep the two existing runtime identities separate. An operator can follow the policy and AppRole calls in the bootstrap script. Rerunning local bootstrap issues new AppRole secret IDs and rewrites the generated environment files.
+
+Use `secret/data/workspaces/*` for inventory and `secret/data/management/*` for management. Never copy an inventory credential into the management path. On Linux the pinned image runs as UID 100 and GID 1000. Ensure the server key is readable by that identity and leave the signing key private. [OpenBao policies](https://openbao.org/docs/concepts/policies/) and [AppRole authentication](https://openbao.org/docs/auth/approle/) describe these controls.
 
 ## Restart and unseal
 
@@ -85,7 +92,7 @@ pnpm build
 node infra/openbao/scripts/verify-hardening.mjs
 ```
 
-It checks TLS, both runtime policies, root rejection, unauthorized access, worker write and delete denials, sealed restart, unseal, persistence, credential replacement and deletion. It expects a missing-secret response after purge. Backup and recovery remain separate operations.
+It checks TLS, all three runtime policies, root rejection, unauthorized access, worker write and delete denials, sealed restart, unseal, persistence, credential replacement and deletion. It expects a missing-secret response after purge. Backup and recovery remain separate operations.
 
 ## Provider rotation and disconnect
 

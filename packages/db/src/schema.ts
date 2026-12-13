@@ -1,4 +1,5 @@
 import type {
+  ActionName, ActionParams, OperationPreview, OperationState, OperationPolicy, Protection,
   CloudAccountStatus,
   CloudResourceKind,
   CloudResourceStatus,
@@ -7,6 +8,7 @@ import type {
   ServiceScopeSummary,
 } from '@cloudpilot/shared';
 import {
+  type AnyPgColumn, foreignKey, primaryKey, serial,
   boolean,
   index,
   integer,
@@ -149,6 +151,7 @@ export const cloudAccounts = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    uniqueIndex('account_workspace_id').on(table.workspaceId, table.id),
     uniqueIndex('cloud_accounts_workspace_provider_external_uidx').on(
       table.workspaceId,
       table.providerId,
@@ -185,6 +188,7 @@ export const cloudResources = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    uniqueIndex('resource_workspace_account_id').on(table.workspaceId, table.cloudAccountId, table.id),
     uniqueIndex('cloud_resources_account_external_uidx').on(
       table.cloudAccountId,
       table.externalId,
@@ -286,7 +290,93 @@ export const idempotencyKeys = pgTable(
   ],
 );
 
+
+// Composite foreign keys make the workspace part of every management lookup.
+const workspaceKey = () => text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' });
+const created = () => timestamp('created_at', { withTimezone: true }).defaultNow().notNull();
+const scopedAccount = () => ({ workspaceId: workspaceKey(), accountId: text('account_id').notNull() });
+const scopedResource = () => ({ ...scopedAccount(), resourceId: text('resource_id').notNull() });
+type TextKey = AnyPgColumn;
+const accountFK = (t: { workspaceId: TextKey; accountId: TextKey }) => foreignKey({
+  columns: [t.workspaceId, t.accountId], foreignColumns: [cloudAccounts.workspaceId, cloudAccounts.id],
+}).onDelete('cascade');
+const resourceFK = (t: { workspaceId: TextKey; accountId: TextKey; resourceId: TextKey }) => foreignKey({
+  columns: [t.workspaceId, t.accountId, t.resourceId],
+  foreignColumns: [cloudResources.workspaceId, cloudResources.cloudAccountId, cloudResources.id],
+}).onDelete('cascade');
+
+export const accountCredentialRefs = pgTable('account_credential_refs', {
+  ...scopedAccount(), secretRef: text('secret_ref'), version: integer('version').notNull(),
+  inventoryVersion: integer('inventory_version').notNull(), enabled: boolean('enabled').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, t => [primaryKey({ columns: [t.workspaceId, t.accountId] }), accountFK(t)]);
+
+export const operationPolicies = pgTable('operation_policies', {
+  workspaceId: workspaceKey().primaryKey(), policy: jsonb('policy').$type<OperationPolicy>().notNull(),
+  revision: text('revision').notNull(),
+});
+export const resourceProtections = pgTable('resource_protections', {
+  ...scopedResource(), protection: jsonb('protection').$type<Protection>().notNull(), revision: text('revision').notNull(),
+}, t => [primaryKey({ columns: [t.workspaceId, t.resourceId] }), resourceFK(t)]);
+export const resourceDependencies = pgTable('resource_dependencies', {
+  ...scopedResource(), dependencyId: text('dependency_id').notNull(),
+}, t => [
+  primaryKey({ columns: [t.workspaceId, t.resourceId, t.dependencyId] }), resourceFK(t),
+  foreignKey({ columns: [t.workspaceId, t.accountId, t.dependencyId],
+    foreignColumns: [cloudResources.workspaceId, cloudResources.cloudAccountId, cloudResources.id] }).onDelete('cascade'),
+]);
+
+export const resourceOperations = pgTable('resource_operations', {
+  id: text('id').primaryKey(), ...scopedResource(), provider: text('provider').notNull(),
+  resourceName: text('resource_name').notNull(), requestedBy: text('requested_by').notNull().references(() => user.id),
+  action: text('action').$type<ActionName>().notNull(), params: jsonb('params').$type<ActionParams>().notNull(),
+  preview: jsonb('preview').$type<OperationPreview>().notNull(),
+  status: text('status').$type<OperationState>().notNull(), errorCode: text('error_code'),
+  requestHash: text('request_hash').notNull(), idempotencyKey: text('idempotency_key').notNull(),
+  costConfirmed: boolean('cost_confirmed').notNull(), credentialVersion: integer('credential_version').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: created(), updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, t => [
+  accountFK(t), resourceFK(t), uniqueIndex('op_workspace_id').on(t.workspaceId, t.id),
+  uniqueIndex('op_request_key').on(t.workspaceId, t.requestedBy, t.idempotencyKey),
+  index('op_workspace_history').on(t.workspaceId, t.createdAt), index('op_resource_history').on(t.resourceId, t.createdAt),
+  index('op_status_age').on(t.status, t.updatedAt),
+]);
+
+const child = () => ({ workspaceId: workspaceKey(), operationId: text('operation_id').notNull() });
+const operationFK = (t: { workspaceId: TextKey; operationId: TextKey }) => foreignKey({
+  columns: [t.workspaceId, t.operationId], foreignColumns: [resourceOperations.workspaceId, resourceOperations.id],
+}).onDelete('cascade');
+export const operationEvents = pgTable('operation_events', {
+  ...child(), id: serial('id').primaryKey(), status: text('status').$type<OperationState>().notNull(),
+  actor: text('actor'), code: text('code'), createdAt: created(),
+}, t => [operationFK(t), index('operation_events_order').on(t.operationId, t.id)]);
+export const operationAttempts = pgTable('operation_attempts', {
+  ...child(), id: serial('id').primaryKey(), phase: text('phase').notNull(),
+  result: text('result').notNull(), createdAt: created(),
+}, t => [operationFK(t), index('operation_attempts_order').on(t.operationId, t.id)]);
+export const operationApprovals = pgTable('operation_approvals', {
+  ...child(), actor: text('actor').notNull().references(() => user.id),
+  fingerprint: text('fingerprint').notNull(), decision: text('decision').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(), createdAt: created(),
+}, t => [operationFK(t), primaryKey({ columns: [t.operationId] })]);
+export const resourceLocks = pgTable('resource_locks', {
+  ...scopedResource(), operationId: text('operation_id').notNull(), createdAt: created(),
+}, t => [resourceFK(t), operationFK(t), primaryKey({ columns: [t.workspaceId, t.resourceId] }),
+  uniqueIndex('op_account_limit').on(t.workspaceId, t.accountId), uniqueIndex('op_lock_owner').on(t.operationId)]);
+export const resourceSnapshots = pgTable('resource_snapshots', {
+  ...scopedResource(), operationId: text('operation_id').notNull(), createdAt: created(),
+  configuration: jsonb('configuration').$type<Record<string, unknown>>().notNull(),
+}, t => [resourceFK(t), operationFK(t), primaryKey({ columns: [t.operationId] }),
+  index('op_snapshot_resource').on(t.resourceId, t.createdAt)]);
+export const operationOutbox = pgTable('operation_outbox', {
+  ...child(), attempts: integer('attempts').notNull().default(0), dead: boolean('dead').notNull().default(false),
+  nextAt: timestamp('next_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [operationFK(t), primaryKey({ columns: [t.operationId] }), index('op_delivery_due').on(t.dead, t.nextAt)]);
+
 export const schema = {
+  accountCredentialRefs, operationPolicies, resourceProtections, resourceDependencies, resourceOperations,
+  operationEvents, operationAttempts, operationApprovals, resourceLocks, resourceSnapshots, operationOutbox,
   user,
   session,
   account,

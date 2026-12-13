@@ -13,6 +13,11 @@ flowchart LR
   Worker["apps/worker (BullMQ Worker + Scheduler)"] -->|Consume job| Redis
   Worker -->|Read secretRef / scoped reconcile| Pg
   Worker -->|Read-only AppRole token| Bao
+  Api -->|Atomic request and outbox| Pg
+  Ops["Dedicated operation worker"] -->|Read outbox and commit events| Pg
+  Ops -->|resource-operations queue| Redis
+  Ops -->|Management AppRole| Bao
+  Ops -->|Simulated actions only| MockAdapter
   Worker -->|CloudProviderAdapter| MockAdapter["packages/providers-mock"]
   Worker -->|CloudProviderAdapter| CfAdapter["packages/providers-cloudflare (Read-Only API v4)"]
 ```
@@ -67,6 +72,14 @@ Cloudflare accepts only scoped bearer-token input. Requests use GET, a fixed HTT
 6. The scheduler checks every minute for unpublished runs and interrupted jobs. It republishes missing queued work using the original ID and releases stranded claims when the queue reports a missing or terminal job. A configured interval of zero disables periodic discovery only. Shutdown drains the scheduler and worker before closing connections.
 
 PostgreSQL and OpenBao have separate commit boundaries. After a process interruption during rotation or disconnect, check the vault reference and account status, then validate or reconnect the same account before resuming syncs.
+
+## Resource management
+
+The [management foundation](RESOURCE_ACTIONS.md) adds optional action definitions to provider-core. Only the simulator registers them. Shared schemas describe requests, previews, approval decisions, operation views and strict queue messages. The API and independent operation process calculate the same preview against current database state.
+
+The discovery worker reads inventory credentials. The operation worker has a different policy and reads only management credentials. The API can issue or purge a management credential without reading it back. Tokens never travel with the operation. Database rows hold references, identity bindings and versions.
+
+Migration `0002_operation_foundation` adds 11 tables. Composite foreign keys bind account, resource and operation references to their workspace. Workspace transactions serialize management decisions with policy and grant changes. Resource locks also enforce one outstanding operation per account. The worker releases locks after definitive outcomes and retains them for unknown outcomes. Discovery retains previously verified simulator state across scans.
 
 ## Local boundaries
 

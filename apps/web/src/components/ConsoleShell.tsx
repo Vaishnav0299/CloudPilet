@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Server, HardDrive, Database, Globe, Boxes, Cable, History, ClipboardCheck, ShieldCheck, SlidersHorizontal, KeyRound,
   Activity,
   LayoutDashboard,
   Network,
@@ -31,18 +32,34 @@ import { Label } from '@/components/ui/label';
 import type { WorkspaceSummary } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
-export type NavSection = 'overview' | 'infrastructure' | 'settings' | 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
+export const areas = {
+  compute: 'Compute', storage: 'Storage', databases: 'Databases', networking: 'Networking',
+  dns: 'Domains and DNS', applications: 'Applications',
+};
+export type ManagementSection = 'operations' | 'approvals' | 'protections' | 'policies' | 'access';
+export type NavSection = keyof typeof areas | ManagementSection | 'overview' | 'infrastructure' | 'settings' | 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
   label: string;
-  group: 'Inventory' | 'Operations' | 'Workspace';
+  group: 'Inventory' | 'Services' | 'Management' | 'Operations' | 'Workspace';
   icon: typeof Layers;
 }> = [
   { id: 'overview', label: 'Overview', group: 'Inventory', icon: LayoutDashboard },
   { id: 'accounts', label: 'Cloud Accounts', group: 'Inventory', icon: Cloud },
   { id: 'resources', label: 'Resource Inventory', group: 'Inventory', icon: Layers },
   { id: 'infrastructure', label: 'Infrastructure', group: 'Inventory', icon: Network },
+  { id: 'compute', label: areas.compute, group: 'Services', icon: Server },
+  { id: 'storage', label: areas.storage, group: 'Services', icon: HardDrive },
+  { id: 'databases', label: areas.databases, group: 'Services', icon: Database },
+  { id: 'networking', label: areas.networking, group: 'Services', icon: Cable },
+  { id: 'dns', label: areas.dns, group: 'Services', icon: Globe },
+  { id: 'applications', label: areas.applications, group: 'Services', icon: Boxes },
+  { id: 'operations', label: 'Operations history', group: 'Operations', icon: History },
+  { id: 'approvals', label: 'Approval requests', group: 'Operations', icon: ClipboardCheck },
+  { id: 'protections', label: 'Resource protections', group: 'Operations', icon: ShieldCheck },
+  { id: 'policies', label: 'Policies', group: 'Management', icon: SlidersHorizontal },
+  { id: 'access', label: 'Management access', group: 'Management', icon: KeyRound },
   { id: 'sync-runs', label: 'Sync Runs', group: 'Operations', icon: Activity },
   { id: 'audit-logs', label: 'Audit Logs', group: 'Operations', icon: FileText },
   { id: 'members', label: 'Members & RBAC', group: 'Workspace', icon: Users },
@@ -116,20 +133,22 @@ export function ConsoleShell({
   }
 
   function renderNavList(isCollapsed: boolean, onAfterNavigate?: () => void) {
-    const groups: Array<'Inventory' | 'Operations' | 'Workspace'> = [
+    const groups: Array<(typeof NAV_ITEMS)[number]['group']> = [
       'Inventory',
+      'Services',
       'Operations',
+      'Management',
       'Workspace',
     ];
 
     return (
-      <nav aria-label="Console navigation" className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
+      <nav aria-label="Console navigation" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-3">
         {groups.map((group) => (
           <div key={group} className="space-y-1">
             {!isCollapsed && (
               <div className="px-2.5 text-xs font-medium text-muted-foreground">{group}</div>
             )}
-            <ul className="space-y-1">
+            <ul className="space-y-0.5">
               {NAV_ITEMS.filter((item) => item.group === group).map((item) => {
                 const Icon = item.icon;
                 const active = activeSection === item.id;
@@ -145,7 +164,7 @@ export function ConsoleShell({
                         onAfterNavigate?.();
                       }}
                       className={cn(
-                        'flex min-h-11 w-full items-center gap-2.5 rounded-md border px-2.5 py-2 text-left text-sm transition-colors',
+                        'flex min-h-11 md:min-h-8 w-full items-center gap-2.5 rounded-md border px-2.5 py-2 text-left text-sm transition-colors',
                         isCollapsed && 'justify-center px-0',
                         active
                           ? 'border-primary bg-accent font-semibold text-accent-foreground'
@@ -170,7 +189,7 @@ export function ConsoleShell({
       {/* Desktop sidebar */}
       <aside
         className={cn(
-          'hidden shrink-0 flex-col border-r border-border bg-card md:flex',
+          'sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-border bg-card md:flex',
           collapsed ? 'w-16' : 'w-60',
         )}
       >

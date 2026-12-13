@@ -1,6 +1,6 @@
 # CloudPilot
 
-CloudPilot is a self-hosted console for read-only cloud inventory. Each workspace owns its cloud accounts. A background worker discovers resources through each connection. Mock Cloud runs locally. Cloudflare requires hardened OpenBao.
+CloudPilot is a self-hosted console for cloud inventory and simulated resource management. Each workspace owns its cloud accounts. A background worker discovers resources through each connection. Mock Cloud runs locally. Cloudflare requires hardened OpenBao.
 
 ## Start a fresh local workspace
 
@@ -19,6 +19,12 @@ Open [the console](http://127.0.0.1:5173), register and create a workspace. Unde
 
 To use a real account, follow the [OpenBao guide](docs/security/OPENBAO_HARDENING.md) and [Cloudflare guide](docs/providers/CLOUDFLARE.md). Use a scoped read-only token for the account you select.
 
+## Try the management workflow
+
+This milestone enables **Mock Cloud simulations only**. Cloudflare stays read-only. Production protection is on by default. Provisioning and destructive operations are blocked.
+
+On a disposable installation with migration `0002` and the three hardened OpenBao roles, run `pnpm dev` and `pnpm operations` in separate shells with `CLOUDPILOT_USE_APPROLE=true`. See [setup](docs/SETUP.md#mock-management) for exact commands. Use **Management access** to issue an expiring mock grant, then **Compute → Inspect** to preview an action. Follow pending decisions in **Approval requests** and verified outcomes in **Operations history**.
+
 ## Development
 
 The pnpm workspace uses Turborepo and ESLint 10. React, Vite, Tailwind CSS v4, shadcn/ui and TanStack Query power the console. Hono, Better Auth, Zod and Drizzle run on Node.js. The worker uses BullMQ and Redis. PostgreSQL stores inventory, and OpenBao KV v2 holds credentials.
@@ -33,6 +39,10 @@ pnpm test
 Playwright writes test workspaces and accounts. Use an isolated running stack as described in [Setup](docs/SETUP.md).
 
 ## Documentation
+
+- [Management, policies and recovery](docs/RESOURCE_ACTIONS.md)
+- [Phase 3 checklist](docs/PHASE_3_CHECKLIST.md)
+- [Phase 3 results, screenshots and rollback](docs/testing/PHASE_3_REPORT.md)
 
 - [Architecture and data flow](docs/ARCHITECTURE.md)
 - [Phase 2 checklist and provider matrix](docs/IMPLEMENTATION_PLAN.md)

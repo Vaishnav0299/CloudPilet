@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "turbo run dev",
+    "operations": "pnpm --filter @cloudpilot/worker operations",
     "build": "turbo run build",
     "check-types": "turbo run check-types",
     "test": "turbo run test",

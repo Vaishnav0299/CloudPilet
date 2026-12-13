@@ -9,6 +9,7 @@ import {
   inArray,
   ne,
   syncRuns,
+  resourceSnapshots, resourceOperations,
   type Database,
 } from '@cloudpilot/db';
 import {
@@ -270,6 +271,20 @@ export async function processSyncJob(
         .select()
         .from(cloudResources)
         .where(and(eq(cloudResources.cloudAccountId, account.id), eq(cloudResources.workspaceId, account.workspaceId)));
+
+      // The mock provider's durable receipts survive independent discovery processes.
+      if (account.providerId === 'mock') {
+        const effects = await tx.select({ resourceId: resourceSnapshots.resourceId })
+          .from(resourceSnapshots).innerJoin(resourceOperations, eq(resourceSnapshots.operationId, resourceOperations.id))
+          .where(and(eq(resourceSnapshots.workspaceId, account.workspaceId),
+            eq(resourceSnapshots.accountId, account.id), eq(resourceOperations.status, 'succeeded')));
+        const managedIds = new Set(effects.map(effect => effect.resourceId));
+        const state = new Map(existing.filter(row => managedIds.has(row.id)).map(row => [row.externalId, row]));
+        discovered = discovered.map(item => {
+          const managed = state.get(item.externalId);
+          return managed ? { ...item, status: managed.status, metadata: managed.metadata } : item;
+        });
+      }
 
       const completedScopes = scopedOutcomes
         ? new Set(

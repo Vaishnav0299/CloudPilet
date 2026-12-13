@@ -1,3 +1,5 @@
+import { areas } from './ConsoleShell';
+import { ResourceManagement } from './ResourceManagement';
 import { useState } from 'react';
 import type {
   CloudResourceDto,
@@ -45,11 +47,13 @@ const RESOURCE_TYPE_OPTIONS = [
 export function ResourcesView({
   workspaceId,
   role,
+  area,
   initialAccountId = '',
   onNavigateAccounts,
 }: {
   workspaceId: string;
   role: WorkspaceRole;
+  area?: keyof typeof areas;
   initialAccountId?: string;
   onNavigateAccounts: () => void;
 }) {
@@ -79,6 +83,7 @@ export function ResourcesView({
       workspaceId,
       providerFilter,
       accountFilter,
+      area,
       kindFilter,
       resourceTypeFilter,
       statusFilter,
@@ -93,6 +98,7 @@ export function ResourcesView({
       api.listResources(workspaceId, {
         providerId: providerFilter || undefined,
         cloudAccountId: accountFilter || undefined,
+        area,
         kind: kindFilter || undefined,
         providerResourceType: resourceTypeFilter || undefined,
         status: statusFilter || undefined,
@@ -116,9 +122,9 @@ export function ResourcesView({
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-foreground">Resource Inventory</h1>
+          <h1 className="text-xl font-semibold text-foreground">{area ? areas[area] : 'Resource Inventory'}</h1>
           <p className="text-sm text-muted-foreground">
-            Normalized read-only cloud resources across connected accounts in this workspace.
+            Inspect synchronized resources and review available actions for each account.
           </p>
         </div>
         <Button
@@ -469,6 +475,7 @@ export function ResourcesView({
           </DialogHeader>
           {selectedResource && (
             <div className="space-y-4 text-sm">
+              <ResourceManagement key={selectedResource.id} resource={selectedResource} role={role} />
               <div className="grid gap-2 rounded-md border border-border bg-secondary/50 p-3 text-xs sm:grid-cols-2">
                 <div>
                   <span className="text-muted-foreground">First seen: </span>

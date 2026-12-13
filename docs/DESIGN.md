@@ -52,3 +52,13 @@ Keep the workspace switcher and theme controls visible on desktop. On small scre
 4. Open **Filter in Inventory** to inspect a single account. The detail view separates provider type and status from normalized values. Show a stale warning when a service could not refresh. Missing health information stays unknown.
 
 See [the four browser captures](testing/PHASE_2_REPORT.md#browser-evidence) for the tested states.
+
+## Simulated operations
+
+The scrollable rail keeps the original workspace controls and groups Compute, Storage, Databases, Networking, Domains and DNS, and Applications under Services. Each opens the existing inventory with a server-side filter. DNS includes records as well as zones. The same views work in the mobile drawer.
+
+Each inspector shows the account, state, region, synchronization time and metadata. For a current mock resource it also requests dependencies, protections, eligible actions and recent operation history. Unsupported actions are omitted. Change parameters before previewing. The preview highlights changed rows and discloses simulated effects, risk, downtime, approval requirements and any cost acknowledgement. Cost figures are unavailable.
+
+Operations history polls for status, groups active, completed, failed and uncertain work and provides account, provider, date and resource filters. Review opens the stored configuration comparison and event timeline. Approval requests focus on pending decisions. Only queued and pending work has a cancel option. Unknown results offer a read-only reconciliation step.
+
+Management access issues scoped mock credentials without a token form. Policies configure workspace restrictions. Resource protections can be adjusted through the inspector. Server enforcement applies independently of visible controls. [Browser evidence](testing/PHASE_3_REPORT.md#browser-evidence)

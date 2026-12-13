@@ -2,3 +2,4 @@ export * from './types.js';
 export * from './registry.js';
 export * from './retry.js';
 export * from './reconcile.js';
+export * from './actions.js';

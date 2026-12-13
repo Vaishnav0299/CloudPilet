@@ -87,8 +87,8 @@ async function main() {
   const caCert = ensureTlsCertificates();
 
   const up = spawnSync(
-    'docker-compose',
-    ['-p', 'cloudpilot-secure', '-f', 'docker-compose.secure.yml', 'up', '-d'],
+    'docker',
+    ['compose', '-p', 'cloudpilot-secure', '-f', 'docker-compose.secure.yml', 'up', '-d'],
     {
       cwd: REPO_ROOT,
       stdio: 'inherit',
@@ -204,6 +204,7 @@ async function main() {
   for (const [name, policy] of [
     ['cloudpilot-api', apiPolicy],
     ['cloudpilot-worker', workerPolicy],
+    ['cloudpilot-operations', readFileSync(resolve(POLICIES_DIR, 'operations-policy.hcl'), 'utf8')],
   ]) {
     const resp = await tlsRequest(`/v1/sys/policies/acl/${name}`, {
       method: 'PUT',
@@ -233,6 +234,7 @@ async function main() {
   const roleAssignments = [
     { role: 'cloudpilot-api', policy: 'cloudpilot-api', outFile: 'api.env' },
     { role: 'cloudpilot-worker', policy: 'cloudpilot-worker', outFile: 'worker.env' },
+    { role: 'cloudpilot-operations', policy: 'cloudpilot-operations', outFile: 'operations.env' },
   ];
 
   for (const item of roleAssignments) {

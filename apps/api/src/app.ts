@@ -1,3 +1,4 @@
+import { createOperationsRouter } from './routes/operations.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from '@cloudpilot/db';
 import { AppError, isAppError, redactSensitive, redactString, toErrorPayload } from '@cloudpilot/shared';
@@ -65,6 +66,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.all('/api/auth/*', (c) => deps.auth.handler(c.req.raw));
 
   app.route('/api/providers', createProvidersRouter(deps));
+  app.route('/api/workspaces/:workspaceId/management', createOperationsRouter(deps));
   app.route('/api/workspaces', createWorkspacesRouter(deps));
   app.route('/api/workspaces', createCloudAccountsRouter(deps));
   app.route('/api/workspaces', createInventoryRouter(deps));

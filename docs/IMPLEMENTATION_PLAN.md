@@ -39,3 +39,12 @@ The [verification report](testing/PHASE_2_REPORT.md) separates local integration
 | 2.9       | Hetzner      | Project tokens, servers, volumes, networks, firewalls, floating IPs and load balancers                          | Planned                   |
 
 Each subsequent adapter needs its own package, documented permissions, transport fixtures, identity and pagination tests, safe reconciliation tests and console verification before registration. Live cloud checks require separate authorization.
+
+## Phase 3 management foundation
+
+See the [audit and implementation checklist](PHASE_3_CHECKLIST.md), [provider action matrix](RESOURCE_ACTIONS.md#capability-matrix) and [verification evidence](testing/PHASE_3_REPORT.md). The mock workflow runs independently of incomplete inventory adapters. Management credentials are optional and gated on secure storage.
+
+1. Review the tested foundation, including approvals, failure recovery, tenant boundaries and mock credential isolation.
+2. Evaluate Cloudflare DNS management separately after inventory acceptance. Verify current API contracts, zone-specific credentials, conflict detection and record read-back. Keep DNS deletion disabled.
+3. Complete provider-specific inventory and security acceptance before introducing AWS EC2 or DigitalOcean Droplet actions. Provisioning, destructive actions and live tests require independent approval.
+4. Defer other management areas until their adapters and protections have been reviewed. The remaining Phase 2 inventory milestones remain open.

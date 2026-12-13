@@ -1,3 +1,4 @@
+import { mockManagement } from './management.js';
 import { createHash } from 'node:crypto';
 import {
   ProviderError,
@@ -69,6 +70,7 @@ function buildCatalog(
       externalId: `${accountSlug}-vm-api-01`,
       kind: 'compute_instance',
       name: `${environment}-api-01`,
+      parentExternalId: `${accountSlug}-vpc-core`,
       region: 'us-east-1',
       status: 'active',
       tags: { env: environment, tier: 'app' },
@@ -133,6 +135,7 @@ function deriveExternalAccountId(token: string, environment: string): string {
 
 export class MockCloudProvider implements CloudProviderAdapter {
   readonly providerId = 'mock' as const;
+  readonly management = mockManagement;
   readonly displayName = 'Mock Cloud';
   readonly description =
     'Deterministic read-only cloud simulator for onboarding, pagination, retries, and reconciliation.';

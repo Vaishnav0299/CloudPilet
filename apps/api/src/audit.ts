@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { auditLogs, type Database } from '@cloudpilot/db';
+import { auditLogs, type Database, type Transaction } from '@cloudpilot/db';
 import { sanitizeMetadata } from '@cloudpilot/shared';
 
 export interface AuditEntryInput {
@@ -15,7 +15,7 @@ export interface AuditEntryInput {
   metadata?: Record<string, unknown>;
 }
 
-export async function recordAuditLog(db: Database, entry: AuditEntryInput): Promise<void> {
+export async function recordAuditLog(db: Database | Transaction, entry: AuditEntryInput): Promise<void> {
   await db.insert(auditLogs).values({
     id: randomUUID(),
     workspaceId: entry.workspaceId ?? null,

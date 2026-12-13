@@ -14,7 +14,7 @@ const DEV_ONLY_TOKENS = new Set(['cloudpilot-dev-root-token', 'dev-only-root-tok
 
 export interface OpenBaoConfig {
   address: string;
-  expectedPolicy?: 'cloudpilot-api' | 'cloudpilot-worker';
+  expectedPolicy?: 'cloudpilot-api' | 'cloudpilot-worker' | 'cloudpilot-operations';
   token?: string;
   roleId?: string;
   secretId?: string;

@@ -16,3 +16,11 @@ path "auth/token/lookup-self" {
 path "auth/token/renew-self" {
   capabilities = ["update"]
 }
+
+# Management credentials can be issued, replaced or purged but cannot be read back.
+path "secret/data/management/*" {
+  capabilities = ["create", "update"]
+}
+path "secret/metadata/management/*" {
+  capabilities = ["delete"]
+}

@@ -58,7 +58,7 @@ export function parseSecretRef(secretRef: string): ParsedSecretRef {
   if (
     !SAFE_SEGMENT.test(mount) ||
     parts.length !== 4 ||
-    parts[0] !== 'workspaces' ||
+    (parts[0] !== 'workspaces' && parts[0] !== 'management') ||
     parts[2] !== 'accounts' ||
     !parts[1] ||
     !parts[3] ||
@@ -77,7 +77,7 @@ export function parseSecretRef(secretRef: string): ParsedSecretRef {
     mount,
     workspaceId: parts[1],
     accountId: parts[3],
-    keyPath: `workspaces/${parts[1]}/accounts/${parts[3]}`,
+    keyPath: `${parts[0]}/${parts[1]}/accounts/${parts[3]}`,
   };
 }
 
@@ -99,4 +99,8 @@ export function assertAccountSecretRef(account: {
       message: 'Credential reference does not belong to this workspace account',
     });
   }
+}
+
+export function managementRef(workspaceId: string, accountId: string): string {
+  return buildSecretRef({ workspaceId, accountId }).replace('/workspaces/', '/management/');
 }
