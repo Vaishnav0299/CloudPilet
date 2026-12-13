@@ -36,6 +36,10 @@ const RESOURCE_TYPE_OPTIONS = [
   { value: 'cloudflare.worker', label: 'Cloudflare Worker' },
   { value: 'cloudflare.pages_project', label: 'Cloudflare Pages Project' },
   { value: 'cloudflare.r2_bucket', label: 'Cloudflare R2 Bucket' },
+  { value: 'cloudflare.d1_database', label: 'Cloudflare D1 Database' },
+  { value: 'cloudflare.kv_namespace', label: 'Cloudflare KV Namespace' },
+  { value: 'cloudflare.tunnel', label: 'Cloudflare Tunnel' },
+  { value: 'cloudflare.queue', label: 'Cloudflare Queue' },
 ];
 
 export function ResourcesView({
@@ -54,6 +58,9 @@ export function ResourcesView({
   const [kindFilter, setKindFilter] = useState<CloudResourceKind | ''>('');
   const [resourceTypeFilter, setResourceTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<CloudResourceStatus | ''>('');
+  const [region, setRegion] = useState('');
+  const [tag, setTag] = useState('');
+  const [sort, setSort] = useState('recent');
   const [search, setSearch] = useState('');
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
@@ -62,9 +69,11 @@ export function ResourcesView({
   const accountsQuery = useQuery({
     queryKey: ['cloud-accounts', workspaceId],
     queryFn: () => api.listCloudAccounts(workspaceId),
+    staleTime: 0,
   });
 
   const resourcesQuery = useQuery({
+    staleTime: 0,
     queryKey: [
       'resources',
       workspaceId,
@@ -74,6 +83,9 @@ export function ResourcesView({
       resourceTypeFilter,
       statusFilter,
       search,
+      region,
+      tag,
+      sort,
       includeDeleted,
       cursor,
     ],
@@ -84,6 +96,9 @@ export function ResourcesView({
         kind: kindFilter || undefined,
         providerResourceType: resourceTypeFilter || undefined,
         status: statusFilter || undefined,
+        region: region.trim() || undefined,
+        tag: tag.trim() || undefined,
+        sort,
         search: search.trim() || undefined,
         includeDeleted,
         cursor,
@@ -143,7 +158,7 @@ export function ResourcesView({
               setCursor(undefined);
               setSearch(e.target.value);
             }}
-            placeholder="Name, ID, or type"
+            placeholder="Name, ID, account or type"
           />
         </div>
 
@@ -202,6 +217,8 @@ export function ResourcesView({
             <option value="object_storage">object_storage</option>
             <option value="compute_instance">compute_instance</option>
             <option value="database">database</option>
+            <option value="application_hosting">application_hosting</option>
+            <option value="message_queue">message_queue</option>
           </select>
         </div>
 
@@ -241,10 +258,34 @@ export function ResourcesView({
             <option value="degraded">degraded</option>
             <option value="stopped">stopped</option>
             <option value="error">error</option>
+            <option value="unknown">unknown</option>
             <option value="deleted_upstream">deleted_upstream</option>
           </select>
         </div>
 
+        <div className="space-y-1">
+          <Label htmlFor="filter-region">Region</Label>
+          <Input id="filter-region" value={region} placeholder="Exact region or scope"
+            onChange={(e) => { setCursor(undefined); setRegion(e.target.value); }} />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="filter-tag">Tag</Label>
+          <Input id="filter-tag" value={tag} placeholder="Key, value or key=value"
+            onChange={(e) => { setCursor(undefined); setTag(e.target.value); }} />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="filter-sort">Sort by</Label>
+          <select id="filter-sort" value={sort}
+            className="min-h-11 w-full rounded-md border border-input bg-card px-2.5 text-sm sm:min-h-9"
+            onChange={(e) => { setCursor(undefined); setSort(e.target.value); }}>
+            <option value="recent">Most recently seen</option>
+            <option value="oldest">Least recently seen</option>
+            <option value="name">Name A–Z</option>
+            <option value="name_desc">Name Z–A</option>
+            <option value="region">Region</option>
+            <option value="status">Status</option>
+          </select>
+        </div>
         <div className="flex items-end pb-1">
           <label className="inline-flex min-h-11 sm:min-h-9 items-center gap-2 text-sm text-foreground">
             <input
@@ -441,6 +482,13 @@ export function ResourcesView({
                     {new Date(selectedResource.lastSeenAt).toLocaleString()}
                   </span>
                 </div>
+                <div>Provider status · {selectedResource.providerStatus ?? 'Unknown'}</div>
+                <div>Last successful sync · {selectedResource.lastSyncedAt
+                  ? new Date(selectedResource.lastSyncedAt).toLocaleString() : 'Unknown'}</div>
+                {selectedResource.consoleUrl && (
+                  <a className="font-medium text-primary underline" href={selectedResource.consoleUrl}
+                    target="_blank" rel="noreferrer">Open in Cloudflare</a>
+                )}
                 {selectedResource.parentExternalId && (
                   <div className="sm:col-span-2">
                     <span className="text-muted-foreground">Parent resource: </span>

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  LayoutDashboard,
+  Network,
+  Settings,
   Cloud,
   FileText,
   Layers,
@@ -28,7 +31,7 @@ import { Label } from '@/components/ui/label';
 import type { WorkspaceSummary } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
-export type NavSection = 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
+export type NavSection = 'overview' | 'infrastructure' | 'settings' | 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
@@ -36,11 +39,14 @@ const NAV_ITEMS: Array<{
   group: 'Inventory' | 'Operations' | 'Workspace';
   icon: typeof Layers;
 }> = [
-  { id: 'resources', label: 'Resources', group: 'Inventory', icon: Layers },
+  { id: 'overview', label: 'Overview', group: 'Inventory', icon: LayoutDashboard },
   { id: 'accounts', label: 'Cloud Accounts', group: 'Inventory', icon: Cloud },
+  { id: 'resources', label: 'Resource Inventory', group: 'Inventory', icon: Layers },
+  { id: 'infrastructure', label: 'Infrastructure', group: 'Inventory', icon: Network },
   { id: 'sync-runs', label: 'Sync Runs', group: 'Operations', icon: Activity },
-  { id: 'audit-logs', label: 'Audit Log', group: 'Operations', icon: FileText },
+  { id: 'audit-logs', label: 'Audit Logs', group: 'Operations', icon: FileText },
   { id: 'members', label: 'Members & RBAC', group: 'Workspace', icon: Users },
+  { id: 'settings', label: 'Settings', group: 'Workspace', icon: Settings },
 ];
 
 export interface ConsoleShellProps {
@@ -117,7 +123,7 @@ export function ConsoleShell({
     ];
 
     return (
-      <nav aria-label="Console navigation" className="flex-1 space-y-4 px-2 py-3">
+      <nav aria-label="Console navigation" className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
         {groups.map((group) => (
           <div key={group} className="space-y-1">
             {!isCollapsed && (
@@ -284,7 +290,7 @@ export function ConsoleShell({
               id="workspace-switcher"
               value={activeWorkspace.id}
               onChange={(e) => onSelectWorkspace(e.target.value)}
-              className="min-h-11 sm:min-h-9 min-w-0 max-w-44 sm:max-w-56 rounded-md border border-input bg-card px-2.5 py-1 text-sm font-medium text-foreground"
+              className="min-h-11 sm:min-h-9 min-w-0 max-w-44 sm:max-w-72 rounded-md border border-input bg-card px-2.5 py-1 text-sm font-medium text-foreground"
             >
               {workspaces.map((ws) => (
                 <option key={ws.id} value={ws.id}>

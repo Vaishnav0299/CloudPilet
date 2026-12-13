@@ -14,7 +14,9 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.use('*', async (c, next) => {
-    const correlationId = c.req.header('x-correlation-id')?.trim() || randomUUID();
+    const requestId = c.req.header('x-correlation-id')?.trim();
+    const correlationId = requestId && /^[\w.-]{1,128}$/.test(requestId) && redactString(requestId) === requestId
+      ? requestId : randomUUID();
     c.set('correlationId', correlationId);
     c.header('x-correlation-id', correlationId);
     await next();
@@ -94,17 +96,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       return c.json(toErrorPayload(safeError), err.statusCode as ContentfulStatusCode);
     }
 
-    const safeMessage =
-      deps.config.NODE_ENV === 'production'
-        ? 'Internal server error'
-        : err instanceof Error
-          ? redactString(err.message)
-          : 'Unexpected error';
-
     console.error('[api:error]', {
       correlationId: c.get('correlationId'),
       path: c.req.path,
-      error: redactSensitive({ message: err instanceof Error ? err.message : String(err) }),
+      error: err.name,
     });
 
     return c.json(
@@ -112,7 +107,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         new AppError({
           code: 'INTERNAL_ERROR',
           statusCode: 500,
-          message: safeMessage,
+          message: 'Internal server error',
         }),
       ),
       500,

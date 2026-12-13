@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -12,6 +13,7 @@ async function main() {
 
   const apiStore = new OpenBaoSecretStore({
     address: apiEnv.OPENBAO_ADDR,
+    expectedPolicy: 'cloudpilot-api',
     roleId: apiEnv.OPENBAO_ROLE_ID,
     secretId: apiEnv.OPENBAO_SECRET_ID,
     caCertPath: apiEnv.OPENBAO_CACERT,
@@ -20,6 +22,7 @@ async function main() {
 
   const workerStore = new OpenBaoSecretStore({
     address: workerEnv.OPENBAO_ADDR,
+    expectedPolicy: 'cloudpilot-worker',
     roleId: workerEnv.OPENBAO_ROLE_ID,
     secretId: workerEnv.OPENBAO_SECRET_ID,
     caCertPath: workerEnv.OPENBAO_CACERT,
@@ -27,6 +30,7 @@ async function main() {
   });
 
   // 1. Verify runtime AppRole posture (TLS + initialized + unsealed + non-root)
+  await workerStore.assertRuntimePolicy();
   const apiPosture = await apiStore.getRealProviderReadiness();
   assert.equal(apiPosture.ready, true, `API store readiness failed: ${apiPosture.reason}`);
   assert.equal(apiPosture.tlsEnabled, true);
@@ -44,7 +48,7 @@ async function main() {
   // 3. Write secret with API AppRole, verify Worker AppRole can read it
   const ref = buildSecretRef({
     workspaceId: 'ws_hardening_test',
-    accountId: 'acc_persist_check',
+    accountId: randomUUID(),
   });
   await apiStore.putSecret(ref, { apiToken: 'verify-secret-persistence-123' });
   const workerLoaded = await workerStore.getSecret(ref);
@@ -103,7 +107,10 @@ async function main() {
   // 6. Confirm previously written secret persists after restart + unseal, then clean up
   const afterRestart = await apiStore.getSecret(ref);
   assert.equal(afterRestart.apiToken, 'verify-secret-persistence-123');
+  await apiStore.putSecret(ref, { apiToken: 'replacement-test-value' });
+  assert.equal((await workerStore.getSecret(ref)).apiToken, 'replacement-test-value');
   await apiStore.deleteSecret(ref);
+  await assert.rejects(workerStore.getSecret(ref), (err) => err?.statusCode === 404);
 
   console.log(
     `Hardened OpenBao verification PASSED at ${SECURE_ADDR}: AppRole TLS auth ok, root token rejected, unauthorized worker write/delete denied (403), secret persisted across restart & unseal.`,

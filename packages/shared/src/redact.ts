@@ -4,6 +4,7 @@ const SENSITIVE_KEY_PATTERN =
 const MAX_DEPTH = 6;
 
 const SECRET_STRING_PATTERNS: Array<[RegExp, string]> = [
+  [/\b(?:cfut|cfat)_[A-Za-z0-9_-]{8,}/g, '[REDACTED_TOKEN]'],
   [/\bBearer\s+[A-Za-z0-9._~+/-]{4,}=*/gi, 'Bearer [REDACTED]'],
   [/\b(Authorization|X-Vault-Token|X-Auth-Key|X-Auth-Email)\s*[:=]\s*([^\s,;'"]+)/gi, '$1: [REDACTED]'],
   [/([?&](?:token|api_?key|api_?token|secret|secret_id|password|access_token)=)([^&\s]+)/gi, '$1[REDACTED]'],

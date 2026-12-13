@@ -48,7 +48,10 @@ describe('provider-core', () => {
     const list = await registry.listDescriptors();
     expect(list[0]?.providerId).toBe('mock');
     expect(list[0]?.enabled).toBe(true);
-    expect(list.some((p) => p.providerId === 'cloudflare' && p.enabled === false)).toBe(true);
+    expect(list.filter((p) => !p.enabled).map((p) => p.providerId)).toEqual([
+      'cloudflare', 'supabase', 'aws', 'digitalocean', 'vercel', 'azure', 'gcp', 'oracle', 'hetzner',
+    ]);
+    expect(() => registry.get('supabase')).toThrow('not currently enabled');
   });
 
   it('retries retryable provider rate-limit errors and fails fast on auth errors', async () => {

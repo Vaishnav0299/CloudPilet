@@ -1,42 +1,43 @@
 # CloudPilot
 
-Self-hosted, workspace-isolated multi-cloud management control plane.
+CloudPilot is a self-hosted console for read-only cloud inventory. Each workspace owns its cloud accounts. A background worker discovers resources through each connection. Mock Cloud runs locally. Cloudflare requires hardened OpenBao.
 
-## Documentation
+## Start a fresh local workspace
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
-- [Console Design System](docs/DESIGN.md)
-- [Setup Guide](docs/SETUP.md)
-- [OpenBao Hardening, Backup & Recovery](docs/security/OPENBAO_HARDENING.md)
-- [Cloudflare Provider Integration](docs/providers/CLOUDFLARE.md)
-- [Phase 2 Verification Report](docs/testing/PHASE_2_REPORT.md)
-
-## Stack
-
-- **Web**: React, Vite, TypeScript, Tailwind CSS v4, shadcn/ui primitives, TanStack Query
-- **API**: Hono, Node.js, Better Auth, Zod, Drizzle ORM
-- **Worker**: BullMQ, Redis (`ioredis`)
-- **Database**: PostgreSQL 17
-- **Secrets**: OpenBao KV v2 (dev mode for Mock Cloud testing; hardened TLS + Raft + AppRole for real providers)
-- **Monorepo**: pnpm workspaces, Turborepo, ESLint v9 flat config
-- **Testing & CI**: Vitest, Playwright, and GitHub Actions
-
-## Quick Start (Development / Mock Testing)
+Use Node.js 22 or later, pnpm 10.0.0 and Docker Compose. Keep an existing `.env` intact. On an existing checkout, check the configured database before running migrations. The [setup guide](docs/SETUP.md) covers both local modes.
 
 ```powershell
-Copy-Item .env.example .env
-docker-compose up -d
-pnpm install
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+pnpm install --frozen-lockfile
+docker compose up -d
+pnpm build
 pnpm db:migrate
 pnpm dev
 ```
 
-## Hardened OpenBao Setup (Required for Real Cloud Providers)
+Open [the console](http://127.0.0.1:5173), register and create a workspace. Under **Cloud Accounts → Connect cloud account**, choose **Mock Cloud**, enter a display name and a made-up test token, then review and connect. Watch **Sync Runs** and open **Resource Inventory**. The healthy simulator produces six resources. New cloud resources appear after a sync. CloudPilot has no infrastructure creation or deletion controls.
+
+To use a real account, follow the [OpenBao guide](docs/security/OPENBAO_HARDENING.md) and [Cloudflare guide](docs/providers/CLOUDFLARE.md). Use a scoped read-only token for the account you select.
+
+## Development
+
+The pnpm workspace uses Turborepo and ESLint 10. React, Vite, Tailwind CSS v4, shadcn/ui and TanStack Query power the console. Hono, Better Auth, Zod and Drizzle run on Node.js. The worker uses BullMQ and Redis. PostgreSQL stores inventory, and OpenBao KV v2 holds credentials.
 
 ```powershell
-node infra/openbao/scripts/bootstrap.mjs
-node infra/openbao/scripts/verify-hardening.mjs
+pnpm lint
+pnpm check-types
+pnpm build
+pnpm test
 ```
 
-See [Setup Guide](docs/SETUP.md) and [OpenBao Hardening](docs/security/OPENBAO_HARDENING.md) for runtime AppRole configuration, unseal procedures, and backup/restore instructions.
+Playwright writes test workspaces and accounts. Use an isolated running stack as described in [Setup](docs/SETUP.md).
+
+## Documentation
+
+- [Architecture and data flow](docs/ARCHITECTURE.md)
+- [Phase 2 checklist and provider matrix](docs/IMPLEMENTATION_PLAN.md)
+- [Console design](docs/DESIGN.md)
+- [Setup and troubleshooting](docs/SETUP.md)
+- [OpenBao hardening, backup and recovery](docs/security/OPENBAO_HARDENING.md)
+- [Cloudflare permissions, endpoints and operations](docs/providers/CLOUDFLARE.md)
+- [Milestone results and screenshots](docs/testing/PHASE_2_REPORT.md)

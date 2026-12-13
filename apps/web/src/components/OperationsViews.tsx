@@ -78,7 +78,7 @@ export function SyncRunsView({ workspaceId, role }: { workspaceId: string; role:
                     </td>
                     <td className="px-4 py-2.5 capitalize">{run.trigger}</td>
                     <td className="px-4 py-2.5">
-                      <StatusBadge status={run.status} />
+                      <StatusBadge status={run.errorCode === 'PARTIAL_SYNC' ? 'partial' : run.status} />
                     </td>
                     <td className="px-4 py-2.5 font-mono text-xs">
                       {run.discoveredCount} total (+{run.createdCount} / ~{run.updatedCount} / -
@@ -104,7 +104,7 @@ export function SyncRunsView({ workspaceId, role }: { workspaceId: string; role:
                     <div className="font-medium">{run.cloudAccountName}</div>
                     <div className="font-mono text-xs text-muted-foreground">{run.trigger}</div>
                   </div>
-                  <StatusBadge status={run.status} />
+                  <StatusBadge status={run.errorCode === 'PARTIAL_SYNC' ? 'partial' : run.status} />
                 </div>
                 <div className="font-mono text-xs text-muted-foreground">
                   {run.discoveredCount} total (+{run.createdCount} / ~{run.updatedCount} / -

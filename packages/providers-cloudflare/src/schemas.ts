@@ -31,7 +31,7 @@ export const cloudflarePageInfoSchema = z.object({
   count: z.number().int().nonnegative().optional(),
   total_count: z.number().int().nonnegative().optional(),
   total_pages: z.number().int().nonnegative().optional(),
-  cursor: z.string().optional(),
+  cursor: z.string().nullish().transform((v) => v ?? undefined),
 });
 
 export function createCloudflareEnvelopeSchema<TResult extends z.ZodTypeAny>(resultSchema: TResult) {
@@ -47,8 +47,8 @@ export function createCloudflareEnvelopeSchema<TResult extends z.ZodTypeAny>(res
 export const tokenVerifyResultSchema = z.object({
   id: z.string().min(1),
   status: z.string().min(1),
-  not_before: z.string().optional(),
-  expires_on: z.string().optional(),
+  not_before: z.string().datetime({ offset: true }).nullish(),
+  expires_on: z.string().datetime({ offset: true }).nullish(),
 });
 
 export const cloudflareAccountResultSchema = z.object({
@@ -65,9 +65,10 @@ export const cloudflareAccountResultSchema = z.object({
 });
 
 export const cloudflareZoneSchema = z.object({
-  id: z.string().min(1),
+  id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+  account: z.object({ id: z.string().min(1) }).optional(),
   name: z.string().min(1),
-  status: z.string().default('active'),
+  status: z.string().default('unknown'),
   paused: z.boolean().optional().default(false),
   type: z.string().optional(),
   plan: z
@@ -88,7 +89,6 @@ export const cloudflareDnsRecordSchema = z.object({
   zone_name: z.string().optional(),
   name: z.string().min(1),
   type: z.string().min(1),
-  content: z.string().optional(),
   ttl: z.number().int().nonnegative().optional(),
   proxiable: z.boolean().optional().default(false),
   proxied: z.boolean().optional().default(false),
@@ -101,10 +101,10 @@ export type CloudflareDnsRecord = z.infer<typeof cloudflareDnsRecordSchema>;
 
 export const cloudflareWorkerScriptSchema = z.object({
   id: z.string().min(1),
-  tag: z.string().optional(),
+  tag: z.string().nullish(),
   etag: z.string().optional(),
-  handlers: z.array(z.string()).optional(),
-  usage_model: z.string().optional(),
+  handlers: z.array(z.string()).nullish(),
+  usage_model: z.string().nullish(),
   created_on: z.string().optional(),
   modified_on: z.string().optional(),
 });
@@ -115,7 +115,7 @@ export const cloudflarePagesProjectSchema = z.object({
   id: z.string().optional(),
   name: z.string().min(1),
   subdomain: z.string().optional(),
-  domains: z.array(z.string()).optional(),
+  domains: z.array(z.string()).nullish(),
   production_branch: z.string().optional(),
   created_on: z.string().optional(),
   latest_deployment: z
@@ -152,3 +152,38 @@ export const cloudflareR2BucketsResultSchema = z.object({
 });
 
 export type CloudflareR2Bucket = z.infer<typeof cloudflareR2BucketsResultSchema>['buckets'][number];
+
+export const cloudflareD1Schema = z.object({
+  uuid: z.string().min(1),
+  name: z.string().min(1),
+  created_at: z.string().nullish(),
+  jurisdiction: z.string().nullish(),
+  file_size: z.number().nonnegative().nullish(),
+  version: z.string().nullish(),
+});
+
+export const cloudflareNamespaceSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  jurisdiction: z.string().nullish(),
+  supports_url_encoding: z.boolean().optional(),
+});
+
+export const cloudflareTunnelSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  account_tag: z.string().optional(),
+  status: z.string().nullish(),
+  created_at: z.string().nullish(),
+  deleted_at: z.string().nullish(),
+  config_src: z.string().optional(),
+});
+
+export const cloudflareQueueSchema = z.object({
+  queue_id: z.string().min(1),
+  queue_name: z.string().min(1),
+  created_on: z.string().nullish(),
+  settings: z.object({ delivery_paused: z.boolean().optional() }).nullish(),
+  consumers_total_count: z.number().int().nonnegative().optional(),
+  producers_total_count: z.number().int().nonnegative().optional(),
+});

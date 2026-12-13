@@ -15,6 +15,8 @@
       "dependsOn": ["^build"]
     },
     "dev": {
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["CLOUDPILOT_USE_APPROLE"],
       "cache": false,
       "persistent": true
     }

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, count, desc, eq, inArray, isNull, cloudAccounts, cloudResources, syncRuns } from '@cloudpilot/db';
 import { ProviderError, type CloudProviderAdapter } from '@cloudpilot/provider-core';
-import { buildSecretRef, type SecretStore } from '@cloudpilot/secrets';
+import { assertAccountSecretRef, buildSecretRef, type SecretStore } from '@cloudpilot/secrets';
 import {
   AppError,
   decodeOffsetCursor,
@@ -115,9 +115,23 @@ export function isAccountStale(
   return Date.now() - row.lastSyncedAt.getTime() > staleAfterMinutes * 60_000;
 }
 
-function extractScopeStatuses(metadata: Record<string, unknown>): ServiceScopeSummary[] {
-  const raw = metadata.scopeStatuses;
-  return Array.isArray(raw) ? (raw as ServiceScopeSummary[]) : [];
+function extractScopeStatuses(
+  metadata: Record<string, unknown>,
+  previous: ServiceScopeSummary[] = [],
+): ServiceScopeSummary[] {
+  if (!Array.isArray(metadata.scopeStatuses)) return previous;
+  const prior = new Map(previous.map((scope) => [scope.scopeKey, scope]));
+  // A probe can read a single item or zone. Only discovery can refresh inventory.
+  return (metadata.scopeStatuses as ServiceScopeSummary[]).map((probe) => {
+    if (probe.scopeKey === 'account') return probe;
+    const existing = prior.get(probe.scopeKey);
+    return {
+      ...probe,
+      resourceCount: existing?.resourceCount ?? 0,
+      lastSyncedAt: existing?.lastSyncedAt ?? null,
+      stale: Boolean(existing?.stale || (existing?.lastSyncedAt && probe.status !== 'authorized')),
+    };
+  });
 }
 
 export function toCloudAccountDto(
@@ -296,6 +310,12 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
           const adapter = deps.registry.get(input.providerId);
           await ensureSecureSecretsForProvider(deps.secretStore, adapter);
 
+          const submittedToken = input.credentials.apiToken;
+          if (typeof submittedToken === 'string' && submittedToken.trim() &&
+              input.displayName.includes(submittedToken.trim())) {
+            throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400,
+              message: 'Use a display name that does not contain credentials' });
+          }
           let validated;
           try {
             validated = await adapter.validateCredentials(input.credentials, input.config);
@@ -347,7 +367,7 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
           });
 
           // Store credentials only in OpenBao before inserting DB row with opaque secretRef.
-          await deps.secretStore.putSecret(secretRef, input.credentials);
+          await deps.secretStore.putSecret(secretRef, adapter.credentialSchema.parse(input.credentials));
 
           let insertedAccount: typeof cloudAccounts.$inferSelect | undefined;
           let insertedSyncRun: typeof syncRuns.$inferSelect | undefined;
@@ -423,33 +443,9 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
             if (updatedRun) {
               insertedSyncRun = updatedRun;
             }
-          } catch (queueErr) {
-            await deps.db
-              .update(syncRuns)
-              .set({
-                status: 'failed',
-                errorCode: 'QUEUE_ENQUEUE_FAILED',
-                errorMessage: 'Failed to enqueue initial synchronization job',
-                finishedAt: new Date(),
-              })
-              .where(eq(syncRuns.id, syncRunId));
-
-            const [erroredAccount] = await deps.db
-              .update(cloudAccounts)
-              .set({
-                status: 'error',
-                lastSyncStatus: 'failed',
-                lastErrorCode: 'QUEUE_ENQUEUE_FAILED',
-                lastErrorMessage:
-                  queueErr instanceof Error ? queueErr.message : 'Unable to reach job queue',
-                updatedAt: new Date(),
-              })
-              .where(eq(cloudAccounts.id, accountId))
-              .returning();
-
-            if (erroredAccount) {
-              insertedAccount = erroredAccount;
-            }
+          } catch {
+            // The scheduler republishes committed rows lacking a BullMQ job ID.
+            console.warn('[api] Initial sync publication deferred', { syncRunId });
           }
 
           await recordAuditLog(deps.db, {
@@ -508,6 +504,7 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
 
       const adapter = deps.registry.get(account.providerId);
       await ensureSecureSecretsForProvider(deps.secretStore, adapter);
+      assertAccountSecretRef(account);
       const credentials = await deps.secretStore.getSecret(account.secretRef);
       const health = await adapter.healthCheck(credentials);
 
@@ -516,22 +513,18 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
       let refreshedScopes = account.scopeStatuses ?? [];
       if (health.healthy) {
         const validated = await adapter.validateCredentials(credentials);
+        if (validated.externalAccountId !== account.externalAccountId) {
+          throw new AppError({ code: 'CONFLICT', statusCode: 409, message: 'Account identity changed' });
+        }
         refreshedCapabilities = validated.capabilities;
         refreshedMetadata = sanitizeMetadata(validated.metadata);
-        const extracted = extractScopeStatuses(validated.metadata);
-        if (extracted.length > 0) {
-          const priorMap = new Map((account.scopeStatuses ?? []).map((s) => [s.scopeKey, s]));
-          refreshedScopes = extracted.map((item) => ({
-            ...item,
-            lastSyncedAt: priorMap.get(item.scopeKey)?.lastSyncedAt ?? item.lastSyncedAt,
-          }));
-        }
+        refreshedScopes = extractScopeStatuses(validated.metadata, refreshedScopes);
       }
 
       const [updated] = await deps.db
         .update(cloudAccounts)
         .set({
-          status: health.status,
+          status: account.status === 'syncing' ? 'syncing' : health.status,
           capabilities: refreshedCapabilities,
           metadata: refreshedMetadata,
           scopeStatuses: refreshedScopes,
@@ -539,8 +532,16 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
           lastErrorMessage: health.healthy ? null : (health.message ?? 'Health check failed'),
           updatedAt: new Date(),
         })
-        .where(and(eq(cloudAccounts.id, accountId), eq(cloudAccounts.workspaceId, ws.workspaceId)))
+        .where(and(
+          eq(cloudAccounts.id, accountId), eq(cloudAccounts.workspaceId, ws.workspaceId),
+          eq(cloudAccounts.credentialVersion, account.credentialVersion),
+          eq(cloudAccounts.status, account.status),
+          account.lastSyncedAt ? eq(cloudAccounts.lastSyncedAt, account.lastSyncedAt) : isNull(cloudAccounts.lastSyncedAt),
+        ))
         .returning();
+      if (!updated) {
+        throw new AppError({ code: 'CONFLICT', statusCode: 409, message: 'Account changed during validation. Refresh and retry.' });
+      }
 
       const [countRow] = await deps.db
         .select({ total: count() })
@@ -622,15 +623,18 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
         });
       }
 
-      await deps.secretStore.putSecret(account.secretRef, input.credentials);
+      assertAccountSecretRef(account);
 
       const nextCredentialVersion = account.credentialVersion + 1;
-      const nextScopes = extractScopeStatuses(validated.metadata);
       const syncRunId = randomUUID();
       const now = new Date();
 
       const { updated, run } = await deps.db.transaction(async (tx) => {
-        // Invalidate outdated queued sync runs prior to credential rotation.
+        const [locked] = await tx.select().from(cloudAccounts).where(and(
+          eq(cloudAccounts.id, accountId), eq(cloudAccounts.workspaceId, ws.workspaceId),
+          eq(cloudAccounts.credentialVersion, account.credentialVersion),
+        )).for('update');
+        if (!locked) throw new AppError({ code: 'CONFLICT', statusCode: 409, message: 'Account changed during rotation' });
         await tx
           .update(syncRuns)
           .set({
@@ -639,7 +643,7 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
             errorMessage: 'Superseded by credential rotation',
             finishedAt: now,
           })
-          .where(and(eq(syncRuns.cloudAccountId, accountId), eq(syncRuns.status, 'queued')));
+          .where(and(eq(syncRuns.cloudAccountId, accountId), inArray(syncRuns.status, ['queued', 'running'])));
 
         const [updatedAcc] = await tx
           .update(cloudAccounts)
@@ -648,7 +652,7 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
             capabilities: validated.capabilities,
             metadata: sanitizeMetadata(validated.metadata),
             credentialVersion: nextCredentialVersion,
-            scopeStatuses: nextScopes,
+            scopeStatuses: extractScopeStatuses(validated.metadata, locked.scopeStatuses ?? []),
             lastErrorCode: null,
             lastErrorMessage: null,
             updatedAt: now,
@@ -670,6 +674,7 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
           })
           .returning();
 
+        await deps.secretStore.putSecret(account.secretRef, adapter.credentialSchema.parse(input.credentials));
         return { updated: updatedAcc, run: createdRun };
       });
 
@@ -688,9 +693,9 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
         correlationId,
         trigger: 'manual',
         credentialVersion: nextCredentialVersion,
-      });
+      }).catch(() => null);
 
-      await deps.db.update(syncRuns).set({ jobId }).where(eq(syncRuns.id, syncRunId));
+      if (jobId) await deps.db.update(syncRuns).set({ jobId }).where(eq(syncRuns.id, syncRunId));
 
       await recordAuditLog(deps.db, {
         workspaceId: ws.workspaceId,
@@ -749,33 +754,38 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
             });
           }
 
+          await ensureSecureSecretsForProvider(deps.secretStore, deps.registry.get(account.providerId));
           const syncRunId = randomUUID();
-          const [run] = await deps.db
-            .insert(syncRuns)
-            .values({
-              id: syncRunId,
-              workspaceId: ws.workspaceId,
-              cloudAccountId: accountId,
-              trigger: 'manual',
-              status: 'queued',
-              credentialVersion: account.credentialVersion,
-              correlationId,
-              triggeredBy: authUser.id,
-            })
-            .returning();
+          const run = await deps.db.transaction(async (tx) => {
+            const [locked] = await tx.select().from(cloudAccounts).where(and(
+              eq(cloudAccounts.id, accountId), eq(cloudAccounts.workspaceId, ws.workspaceId),
+              eq(cloudAccounts.credentialVersion, account.credentialVersion),
+            )).for('update');
+            if (!locked) throw new AppError({ code: 'CONFLICT', statusCode: 409, message: 'Account changed before sync' });
+            const [busy] = await tx.select().from(syncRuns).where(and(
+              eq(syncRuns.cloudAccountId, accountId),
+              inArray(syncRuns.status, ['queued', 'running']),
+            )).limit(1);
+            if (busy) return busy;
+            await tx.update(cloudAccounts).set({ status: 'syncing', updatedAt: new Date() })
+              .where(eq(cloudAccounts.id, accountId));
+            const [created] = await tx.insert(syncRuns)
+              .values({
+                id: syncRunId,
+                workspaceId: ws.workspaceId,
+                cloudAccountId: accountId,
+                trigger: 'manual',
+                status: 'queued',
+                credentialVersion: account.credentialVersion,
+                correlationId,
+                triggeredBy: authUser.id,
+              })
+              .returning();
 
-          if (!run) {
-            throw new AppError({
-              code: 'INTERNAL_ERROR',
-              statusCode: 500,
-              message: 'Failed to create sync run record',
-            });
-          }
-
-          await deps.db
-            .update(cloudAccounts)
-            .set({ status: 'syncing', updatedAt: new Date() })
-            .where(eq(cloudAccounts.id, accountId));
+            return created;
+          });
+          if (!run) throw new AppError({ code: 'INTERNAL_ERROR', statusCode: 500, message: 'Cannot queue sync' });
+          if (run.id !== syncRunId) return { syncRun: toSyncRunDto(run, account) };
 
           const jobId = await deps.syncQueue.enqueueSync({
             syncRunId,
@@ -784,7 +794,7 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
             correlationId,
             trigger: 'manual',
             credentialVersion: account.credentialVersion,
-          });
+          }).catch(() => null);
 
           const [updatedRun] = await deps.db
             .update(syncRuns)
@@ -840,11 +850,16 @@ export function createCloudAccountsRouter(deps: AppDeps): Hono<AppEnv> {
         });
       }
 
-      await deps.secretStore.deleteSecret(account.secretRef);
-
-      await deps.db
-        .delete(cloudAccounts)
-        .where(and(eq(cloudAccounts.id, accountId), eq(cloudAccounts.workspaceId, ws.workspaceId)));
+      await ensureSecureSecretsForProvider(deps.secretStore, deps.registry.get(account.providerId));
+      assertAccountSecretRef(account);
+      await deps.db.transaction(async (tx) => {
+        const [removed] = await tx.delete(cloudAccounts).where(and(
+          eq(cloudAccounts.id, accountId), eq(cloudAccounts.workspaceId, ws.workspaceId),
+          eq(cloudAccounts.credentialVersion, account.credentialVersion),
+        )).returning({ id: cloudAccounts.id });
+        if (!removed) throw new AppError({ code: 'CONFLICT', statusCode: 409, message: 'Account changed during disconnect' });
+        await deps.secretStore.deleteSecret(account.secretRef);
+      });
 
       await recordAuditLog(deps.db, {
         workspaceId: ws.workspaceId,

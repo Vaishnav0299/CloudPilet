@@ -28,3 +28,27 @@ Reading this as: an enterprise multi-cloud operations console for platform and i
   - `disconnected`: Account badge + alert when credential validation failed, offering reconnect action for admins.
   - `permission-denied`: Dedicated 403 panel specifying required permission and current workspace role.
   - `stale-data`: Non-blocking warning bar showing elapsed time since `lastSyncedAt` with an immediate `Sync now` button for `operator+` roles.
+
+## Workspace navigation
+
+Keep the workspace switcher and theme controls visible on desktop. On small screens the same sections appear in a drawer. Changing workspaces resets account-specific navigation and unmounts the previous form. The default landing page remains Resource Inventory. Less frequently used views load on demand.
+
+| Section | Purpose |
+| --- | --- |
+| Overview | Show connected accounts, active inventory totals, breakdowns, recent runs and accounts needing attention. Use the workspace aggregate across every page. |
+| Cloud Accounts | Connect accounts, inspect health and service access, validate credentials, sync, reconnect and disconnect. |
+| Resource Inventory | Search names, identifiers, providers, account names and tags. Filter, sort and page through the results. Inspect a resource and follow supported console links. |
+| Infrastructure | Group inventory by region and resource type. Open one account's resources directly. |
+| Sync Runs | Review the trigger, timestamp and outcome. Identify partial results separately. |
+| Audit Logs | Show workspace actions to owners and admins. |
+| Members & RBAC | Show membership and authorized role controls. |
+| Settings | Show workspace name, slug, current role and theme. |
+
+## Connection and inspection
+
+1. Select an enabled provider. The Cloudflare form explains required access, links to token creation and asks for the account ID and token owner type. The mock form offers simulation scenarios.
+2. Review the connection without revealing the secret. The wizard clears sensitive input on cancellation, failure or success. Display a readiness warning when hardened storage is unavailable.
+3. Once connected, show the queued run and refresh while syncing. A resource count opens the account breakdown. Service permissions and counts help explain partial results.
+4. Open **Filter in Inventory** to inspect a single account. The detail view separates provider type and status from normalized values. Show a stale warning when a service could not refresh. Missing health information stays unknown.
+
+See [the four browser captures](testing/PHASE_2_REPORT.md#browser-evidence) for the tested states.

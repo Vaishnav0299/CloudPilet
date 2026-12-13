@@ -1,86 +1,86 @@
-# CloudPilot Setup Guide
+# CloudPilot setup
 
-## Prerequisites
+## Install and configure
 
-- Node.js `>= 22.0.0` (verified on `v24.12.0`)
-- pnpm `>= 9.0.0`
-- Docker Desktop with `docker-compose`
-- OpenSSL CLI (`openssl` in PATH or Git for Windows `openssl.exe`) for TLS certificate generation
-
-## 1. Environment Configuration
-
-Copy the template at the repository root:
+Use Node.js 22 or newer, pnpm 10.0.0 from the root package manifest and Docker Compose. The local hardened scripts also require the `docker-compose` executable and OpenSSL in PATH or Git for Windows. Run commands in the repository root. Keep the existing pnpm lockfile.
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+pnpm install --frozen-lockfile
+pnpm build
 ```
 
-Infrastructure ports bind strictly to `127.0.0.1`. PostgreSQL defaults to host port `5433` (`POSTGRES_PORT=5433`) to avoid Windows local port `5432` conflicts.
+Review `.env` locally. Keep secrets out of version control. The local template points PostgreSQL at `127.0.0.1:5433`, Redis at `127.0.0.1:6379` and the test OpenBao service at `127.0.0.1:8200`. Change the sample passwords and generate a random `BETTER_AUTH_SECRET` of at least 32 characters for any shared installation.
 
-## 2. Mode A: Mock Development Infrastructure
+Choose one configuration below. The API and worker must use the same PostgreSQL database, Redis queue and OpenBao instance. Use a separate database and queue for test data. Changing vaults leaves previously saved credential references pointing at a different store.
 
-Start PostgreSQL, Redis, and dev-mode OpenBao (restricted to Mock Cloud testing):
+## Mock Cloud development
 
 ```powershell
-docker-compose up -d
-docker-compose ps
+docker compose up -d
+docker compose ps
 ```
 
-Install workspace dependencies and apply Drizzle migrations:
+Wait for the services to become healthy. For a new database, apply the two existing migrations. Check that `DATABASE_URL` and any `DIRECT_DATABASE_URL` target the intended database first. The migration tool prefers the direct URL. An existing up-to-date database needs no schema change for this milestone.
 
 ```powershell
-pnpm install
 pnpm db:migrate
+pnpm dev
 ```
 
-Verify dev OpenBao health:
+[Open the console](http://127.0.0.1:5173). Registration creates a user. Create a workspace, then choose **Cloud Accounts → Connect cloud account → Mock Cloud**. Enter a name and a dummy token of at least eight characters, choose a scenario, review and connect. Never enter a real token in this mode. The test vault is ephemeral. Reconnect mock accounts after it loses its data.
+
+## Cloudflare with hardened OpenBao
+
+Use an isolated database and queue or your intended hardened installation. Start only the dependencies you need locally. For a new local database, run the migration step above once.
 
 ```powershell
-Invoke-RestMethod -Uri http://127.0.0.1:8200/v1/sys/health
+docker compose up -d postgres redis
 ```
 
-## 3. Mode B: Hardened OpenBao Infrastructure (Required for Cloudflare)
-
-Cloudflare onboarding is blocked by default when running against dev-mode OpenBao (`OPENBAO_SECURITY_MODE=dev`) or `InMemorySecretStore`. To enable real cloud providers:
-
-1. Bootstrap persistent Raft + TLS OpenBao (`127.0.0.1:8202`) and AppRole credentials:
+For a **new** persistent store, follow the [bootstrap and key custody instructions](security/OPENBAO_HARDENING.md), then run the following command once.
 
 ```powershell
 node infra/openbao/scripts/bootstrap.mjs
 ```
 
-This generates local TLS certificates into `infra/openbao/certs/`, initializes OpenBao (`3` shares / `2` threshold) into gitignored `infra/openbao/secrets/init.json`, unseals the vault, installs `cloudpilot-api` and `cloudpilot-worker` policies, and writes non-root AppRole credentials to `infra/openbao/secrets/api.env` and `infra/openbao/secrets/worker.env`.
+For an **existing** store, verify the original Raft volume, configuration and certificate mounts first. Start the existing service with its original project name. After a restart use `node infra/openbao/scripts/unseal.mjs`. Never initialize a replacement over missing data. The [recovery guide](security/OPENBAO_HARDENING.md) describes how to check a missing mount.
 
-2. Verify hardening posture, unauthorized Worker write/delete denial, and restart persistence:
-
-```powershell
-node infra/openbao/scripts/verify-hardening.mjs
-```
-
-3. Configure separate runtime OpenBao variables in the API and Worker processes (never put the root token in runtime `.env`):
-
-- API shell: set `OPENBAO_ADDR`, `OPENBAO_SECURITY_MODE=hardened`, `OPENBAO_CACERT`, `OPENBAO_ROLE_ID`, and `OPENBAO_SECRET_ID` from `infra/openbao/secrets/api.env` (and clear `OPENBAO_TOKEN`).
-- Worker shell: set the corresponding variables from `infra/openbao/secrets/worker.env`.
-
-See [OpenBao Hardening Guide](security/OPENBAO_HARDENING.md) for unsealing after reboots and backup/restore commands.
-
-## 4. Verification Commands
+Start both services from one PowerShell session. This flag is a shell variable passed through Turbo. The API loads `infra/openbao/secrets/api.env` and the worker loads `infra/openbao/secrets/worker.env` before root defaults. Start with a clean shell so inherited `OPENBAO_*` settings cannot override the role files.
 
 ```powershell
-pnpm lint
-pnpm check-types
-pnpm build
-pnpm test
-```
-
-## 5. Run Services Locally
-
-```powershell
+$env:CLOUDPILOT_USE_APPROLE = 'true'
 pnpm dev
 ```
 
-Default endpoints:
-- Web Console: `http://127.0.0.1:5173`
-- API Server: `http://127.0.0.1:3001` (`GET /health` reports Postgres, OpenBao security mode/TLS, and Redis readiness)
-- Dev OpenBao (mock testing): `http://127.0.0.1:8200`
-- Hardened OpenBao (TLS + Raft): `https://127.0.0.1:8202`
+For deployments, inject each service's own `OPENBAO_ADDR`, `OPENBAO_SECURITY_MODE=hardened`, absolute `OPENBAO_CACERT` path, `OPENBAO_ROLE_ID` and `OPENBAO_SECRET_ID` directly into its process. Leave the flag unset in this configuration. Do not share runtime role files or supply an operator token to either service. To switch back to local mock mode, stop the development processes and unset the flag in the shell.
+
+In another PowerShell session check the API.
+
+```powershell
+(Invoke-RestMethod http://127.0.0.1:3001/health).dependencies
+```
+
+Expect `postgres`, `redisQueue` and `secrets` to report `ok`. For Cloudflare also check `secretsMode=hardened`, `secretsTls=True` and the provider's readiness in **Cloud Accounts**. Follow the [account and token instructions](providers/CLOUDFLARE.md). The first sync starts automatically.
+
+## Operation and troubleshooting
+
+- Open [the Vite console](http://127.0.0.1:5173) and stay on one host while signing in. In development, the API accepts `localhost` and `127.0.0.1` on the same configured loopback port. For an invalid origin, check `WEB_ORIGIN`, `BETTER_AUTH_URL` and `VITE_API_URL`, then restart the services.
+- If the worker cannot query `cloud_accounts`, check database reachability, schema access and the migration journal in the target database. A query error alone does not prove a missing table. Avoid schema resets.
+- Set `SYNC_INTERVAL_MINUTES` in the root `.env` for periodic discovery. The default is 15 minutes. Set it to 0 to disable periodic discovery while retaining queue recovery. `WORKER_CONCURRENCY` defaults to 4. `SYNC_STALE_AFTER_MINUTES` controls API warnings and defaults to 15.
+- **Sync Runs** shows account history. Check the affected service's permissions under **Cloud Accounts** for a partial result. Reconnect after token expiry and use **Sync** for a manual refresh.
+
+## Tests
+
+```powershell
+pnpm exec turbo run lint check-types build test --concurrency=2 --force
+pnpm --filter @cloudpilot/web exec playwright install chromium
+```
+
+Run the following against a running disposable stack only. The suite registers users and creates workspaces, credentials and inventory. It uses Mock Cloud and intercepted Cloudflare responses. No live cloud credentials are needed. Set `PLAYWRIGHT_BASE_URL` to the test console if its port differs from 5173. Set `CLOUDPILOT_SCREENSHOT_DIR` to an absolute directory to capture evidence.
+
+```powershell
+pnpm --filter @cloudpilot/web test:e2e
+```
+
+The [CI workflow](../.github/workflows/ci.yml) shows the test services and commands for a clean runner. The OpenBao verification script restarts the hardened service. Run it only in an isolated environment or an authorized maintenance window.

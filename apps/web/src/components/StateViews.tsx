@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { ApiClientError } from '@/lib/api';
 
 const STATUS_MAP: Record<string, { label: string; tone: BadgeTone; kind: 'ok' | 'warn' | 'err' | 'neutral' }> = {
+  partial: { label: 'Partial sync', tone: 'warning', kind: 'warn' },
   connected: { label: 'Connected', tone: 'success', kind: 'ok' },
   active: { label: 'Active', tone: 'success', kind: 'ok' },
   succeeded: { label: 'Succeeded', tone: 'success', kind: 'ok' },

@@ -157,6 +157,20 @@ describe('secret reference and secret store', () => {
     });
   });
 
+  it('refuses switched service roles and incomplete seal information', async () => {
+    const store = new OpenBaoSecretStore({
+      address: 'https://127.0.0.1:8202',
+      token: 'service-token',
+      expectedPolicy: 'cloudpilot-worker',
+      securityMode: 'hardened',
+      fetchFn: async (url) => Response.json(String(url).includes('/sys/health')
+        ? { initialized: true }
+        : { data: { policies: ['default', 'cloudpilot-api'] } }),
+    });
+    await expect(store.assertRuntimePolicy()).rejects.toMatchObject({ code: 'SECURE_SECRETS_REQUIRED' });
+    await expect(store.getRealProviderReadiness()).resolves.toMatchObject({ ready: false });
+  });
+
   it('rejects root tokens and non-TLS endpoints in hardened runtime mode', async () => {
     const rootTokenStore = new OpenBaoSecretStore({
       address: 'https://127.0.0.1:8202',

@@ -80,3 +80,23 @@ export function parseSecretRef(secretRef: string): ParsedSecretRef {
     keyPath: `workspaces/${parts[1]}/accounts/${parts[3]}`,
   };
 }
+
+export function assertAccountSecretRef(account: {
+  id: string;
+  workspaceId: string;
+  secretRef: string;
+}): void {
+  const ref = parseSecretRef(account.secretRef);
+  const expected = buildSecretRef({
+    mount: ref.mount,
+    workspaceId: account.workspaceId,
+    accountId: account.id,
+  });
+  if (account.secretRef !== expected) {
+    throw new AppError({
+      code: 'SECRET_PERMISSION_DENIED',
+      statusCode: 403,
+      message: 'Credential reference does not belong to this workspace account',
+    });
+  }
+}

@@ -29,33 +29,45 @@ flowchart LR
 - `packages/providers-mock`: Deterministic read-only mock provider adapter for simulation and regression tests.
 - `packages/providers-cloudflare`: Read-only Cloudflare API v4 adapter supporting user-owned and account-owned scoped tokens, per-service capability probing, offset & cursor pagination, per-account concurrency limits, `Retry-After` backoff, allowlisted metadata normalization, and secret redaction.
 
-## Key Architectural Decisions
+## Account and resource structure
 
-### 1. Workspace-Level Multi-Tenancy
-Every domain table (`cloud_accounts`, `cloud_resources`, `sync_runs`, `audit_logs`, `idempotency_keys`) carries a mandatory `workspace_id` foreign key referencing `workspaces.id`. Every API query scopes filters by the verified `workspaceId` from authenticated session and database membership lookup.
+```text
+Workspace
+├─ Members and roles
+├─ Cloud account (provider + external account ID)
+│  ├─ OpenBao reference and credential version
+│  ├─ Capabilities and service access results
+│  ├─ Sync runs and their service results
+│  └─ Resources (external ID, category, region, status, tags and metadata)
+│     └─ Optional parent reference, e.g. DNS record → zone
+└─ Audit history
+```
 
-### 2. Backend-Enforced RBAC
-Roles inside a workspace follow four capability tiers:
-- `owner`: full workspace control, member administration, account onboarding/rotation/disconnection, sync execution, audit logs.
-- `admin`: cloud account onboarding, validation, credential rotation/reconnect, disconnection, member administration (excluding workspace deletion/owner transfer), sync execution, inventory & audit log reads.
-- `operator`: trigger account sync and credential validation, inspect accounts, service scopes, resources, and sync runs.
-- `viewer`: read-only resource inventory, account summaries, and sync status.
+A workspace can have multiple accounts from one provider. The unique index on `(workspace_id, provider_id, external_account_id)` prevents duplicate connections. The resource index on `(cloud_account_id, external_id)` makes rediscovery idempotent. A Cloudflare ID includes the upstream account and service, such as `cf:<account>:dns:<zone>:<record>`. Credential rotation leaves those identifiers intact.
 
-### 3. Secrets Isolation and Hardened OpenBao Enforcement
-Plaintext provider credentials never enter PostgreSQL, API responses, server logs, queue job payloads, or browser storage:
-1. API verifies that real providers (`requiresSecureSecretStore: true`, including `cloudflare`) can only be onboarded or reconnected when OpenBao is running in `hardened` TLS mode with non-root authentication (`AppRole` or non-root token verified via `/v1/auth/token/lookup-self`). Dev-mode OpenBao (`docker-compose.yml`) and test `InMemorySecretStore` remain restricted to mock testing and return `503 SECURE_SECRETS_REQUIRED` for real providers.
-2. API validates credentials via the provider adapter (`validateCredentials`) and writes the credential payload to OpenBao KV v2 at `secret/data/workspaces/<workspaceId>/accounts/<accountId>`.
-3. PostgreSQL stores only `secretRef` (`openbao://secret/workspaces/<workspaceId>/accounts/<accountId>`), capabilities, sanitized metadata, and `credentialVersion`.
-4. BullMQ job payloads pass strict `.strict()` Zod schema validation containing only `{ syncRunId, workspaceId, cloudAccountId, correlationId, trigger, credentialVersion }`.
-5. API (`cloudpilot-api` policy) holds write/read/delete access to `secret/data/workspaces/*`, while Worker (`cloudpilot-worker` policy) holds strictly read-only access to `secret/data/workspaces/*`.
+Cloudflare metadata belongs to the account. The nine inventory scopes cover zones, DNS records, Workers, Pages, R2, D1, KV, tunnels and queues. The [service matrix](providers/CLOUDFLARE.md) lists the read permissions, endpoints and supported metadata. Only Mock Cloud and Cloudflare have registered adapters.
 
-### 4. Scoped Capability Detection, Partial Reconciliation & Race Prevention
-- Cloudflare discovery isolates account/auth verification from individual service scopes (`zones`, `dns_records`, `workers`, `pages`, `r2_buckets`).
-- Scopes classify states explicitly as `authorized`, `permission_denied`, `unsupported`, `temporarily_unavailable`, or `unknown`.
-- Deletion reconciliation executes strictly within scopes that completed authorized discovery in that run (`completedScopes`). If `dns_records` or `r2_buckets` fail due to missing permissions or transient HTTP 5xx/429, existing records in those scopes remain preserved and marked stale without false deletion.
-- Every credential rotation increments `cloud_accounts.credential_version`, cancels older queued sync runs (`SUPERSEDED_BY_ROTATION`), and guards worker commits against mid-sync rotations or concurrent active runs.
-- Disconnecting an account purges the OpenBao secret and removes workspace account records; stale queued jobs abort before touching state.
+Each resource carries workspace, account, provider and internal IDs, service type, normalized kind and status, name, region or scope, tags, sanitized metadata, first/last seen dates and optional deletion date. The API derives read-only capabilities, provider status where available, supported console links and the last successful observation from the row. A failed scope leaves its previous timestamp intact. Unknown health remains `unknown`. The UI gets grouped counts over all visible rows from `GET /api/workspaces/:workspaceId/inventory-summary`.
 
-### 5. Network Exposure Boundaries
-- `docker-compose.yml` binds PostgreSQL (`127.0.0.1:5433`), Redis (`127.0.0.1:6379`), and dev OpenBao (`127.0.0.1:8200`) strictly to loopback on `cloudpilot_internal`.
-- `docker-compose.secure.yml` binds persistent TLS-enabled Raft OpenBao (`127.0.0.1:8202` by default) strictly to loopback on an isolated Docker network (`cloudpilot_secure`).
+## Authorization and credentials
+
+Better Auth sessions identify users. The Hono middleware checks membership and permissions in the requested workspace. Owners and admins manage accounts, members and audits. Operators can also validate accounts, start syncs and inspect inventory. Viewers can read accounts, resources and runs. All resource joins match account, workspace and provider.
+
+The connection form holds the token locally during submission. The API validates provider-specific input and account identity, checks secure storage readiness and saves credentials under `secret/data/workspaces/<workspaceId>/accounts/<accountId>`. PostgreSQL holds an opaque reference. The API and worker check that the reference belongs to the selected account. Hardened runtimes require TLS and their assigned policy. The API manages credentials and the worker has read access. [OpenBao operations](security/OPENBAO_HARDENING.md) covers deployment and failure modes.
+
+Cloudflare accepts only scoped bearer-token input. Requests use GET, a fixed HTTPS API origin and disabled redirects. Account IDs and upstream parent identifiers are checked. Response validation and per-resource allowlists discard raw payloads, including DNS values. The API hides legacy previews on reads. The provider's read-only capability describes the adapter's operations. Token grants still require operator review.
+
+## Sync lifecycle
+
+1. Connect, reconnect, manual sync and scheduled discovery create durable runs. BullMQ uses the run ID as job ID. A strict payload carries run, workspace, account, correlation and trigger identifiers plus the credential version.
+2. A worker locks the account and verifies run ownership and credential version. Concurrent claims and older jobs cannot replace a newer successful result. The worker releases the lock during provider calls and checks its claim, start time and credential version again when committing.
+3. The Cloudflare client paces requests per client, enforces request timeouts through body reads and retries transient failures with exponential backoff, jitter and bounded Retry-After delays. The page collector rejects inconsistent pagination, duplicate IDs, repeated cursors and safety-limit exhaustion.
+4. Each completed service can create, update or mark absent resources as deleted upstream. DNS requires a complete zone list and successful record discovery across visible zones. Denied, unsupported and incomplete scopes retain prior inventory. Partial results use `PARTIAL_SYNC` and record per-service outcomes. Permission probes preserve earlier inventory counts and timestamps.
+5. Rotation verifies the same account, increments its credential version and supersedes pending and running jobs. Explicit disconnect purges the local credential and connection records. Upstream resources remain untouched. The operator revokes the old token with the provider.
+6. The scheduler checks every minute for unpublished runs and interrupted jobs. It republishes missing queued work using the original ID and releases stranded claims when the queue reports a missing or terminal job. A configured interval of zero disables periodic discovery only. Shutdown drains the scheduler and worker before closing connections.
+
+PostgreSQL and OpenBao have separate commit boundaries. After a process interruption during rotation or disconnect, check the vault reference and account status, then validate or reconnect the same account before resuming syncs.
+
+## Local boundaries
+
+Docker publishes PostgreSQL 5433, Redis 6379, test OpenBao 8200 and TLS OpenBao 8202 on loopback only. The Vite console on port 5173 proxies API calls and health checks to port 3001. The [setup guide](SETUP.md) covers the local origin alias and isolated test services.

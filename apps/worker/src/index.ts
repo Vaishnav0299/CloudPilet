@@ -19,11 +19,24 @@ import { enqueueDueScheduledSyncs } from './scheduler.js';
 
 async function main() {
   const here = dirname(fileURLToPath(import.meta.url));
+  if (process.env.CLOUDPILOT_USE_APPROLE === 'true') {
+    const role = loadEnv({ path: resolve(here, '../../../infra/openbao/secrets/worker.env') });
+    if (role.error || role.parsed?.OPENBAO_SECURITY_MODE !== 'hardened' ||
+        !role.parsed.OPENBAO_ROLE_ID || !role.parsed.OPENBAO_SECRET_ID) {
+      throw new Error('Missing or invalid worker AppRole file');
+    }
+  }
   loadEnv({ path: resolve(here, '../../../.env') });
   loadEnv();
   const config = loadWorkerConfig();
   const { db, pool } = createDatabase(config.DATABASE_URL);
-  const secretStore = new OpenBaoSecretStore(openBaoConfigFromEnv(config));
+  if (process.env.CLOUDPILOT_USE_APPROLE === 'true' && config.OPENBAO_SECURITY_MODE !== 'hardened') {
+    throw new Error('AppRole mode requires hardened OpenBao');
+  }
+  const secretStore = new OpenBaoSecretStore({
+    ...openBaoConfigFromEnv(config),
+    expectedPolicy: 'cloudpilot-worker',
+  });
   await secretStore.assertRuntimePolicy();
 
   const registry = new ProviderRegistry();
@@ -38,30 +51,34 @@ async function main() {
   });
 
   const schedulerQueue = new Queue<CloudSyncJobPayload>(CLOUD_SYNC_QUEUE_NAME, { connection });
-  const schedulerTimer =
-    config.SYNC_INTERVAL_MINUTES > 0
-      ? setInterval(() => {
-          void enqueueDueScheduledSyncs({
-            db,
-            queue: {
-              enqueueSync: async (payload) => {
-                const validated = cloudSyncJobPayloadSchema.parse(payload);
-                const job = await schedulerQueue.add('sync-account', validated, {
-                  jobId: validated.syncRunId,
-                });
-                return job.id ?? validated.syncRunId;
-              },
-            },
-            intervalMinutes: config.SYNC_INTERVAL_MINUTES,
-          }).catch((err) => {
-            console.error(
-              '[worker] Periodic sync scan failed:',
-              redactString(err instanceof Error ? err.message : String(err)),
-            );
+  let scan: Promise<void> | undefined;
+  const schedulerTimer = setInterval(() => {
+    if (scan) return;
+    scan = enqueueDueScheduledSyncs({
+      db,
+      queue: {
+        jobState: (id) => schedulerQueue.getJobState(id),
+        enqueueSync: async (payload) => {
+          const validated = cloudSyncJobPayloadSchema.parse(payload);
+          const job = await schedulerQueue.add('sync-account', validated, {
+            jobId: validated.syncRunId,
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 1000, jitter: 0.2 },
+            removeOnComplete: { count: 200 },
+            removeOnFail: { count: 500 },
           });
-        }, 60_000)
-      : null;
-  schedulerTimer?.unref();
+          return job.id ?? validated.syncRunId;
+        },
+      },
+      intervalMinutes: config.SYNC_INTERVAL_MINUTES,
+    }).then(() => undefined).catch((err) => {
+      console.error(
+        '[worker] Periodic sync scan failed:',
+        err instanceof Error ? err.name : 'Unknown error',
+      );
+    }).finally(() => { scan = undefined; });
+  }, 60_000);
+  schedulerTimer.unref();
 
   const worker = new Worker<CloudSyncJobPayload>(
     CLOUD_SYNC_QUEUE_NAME,
@@ -70,6 +87,8 @@ async function main() {
         db,
         secretStore,
         registry,
+        redelivered: job.attemptsStarted > 1,
+        retriesRemaining: job.attemptsMade + 1 < (job.opts.attempts ?? 1),
       });
     },
     {
@@ -89,9 +108,8 @@ async function main() {
   console.log(`CloudPilot worker listening on queue '${CLOUD_SYNC_QUEUE_NAME}'`);
 
   const shutdown = async () => {
-    if (schedulerTimer) {
-      clearInterval(schedulerTimer);
-    }
+    clearInterval(schedulerTimer);
+    await scan;
     await worker.close();
     await schedulerQueue.close();
     await connection.quit();
@@ -104,6 +122,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error('Failed to start CloudPilot worker:', err);
+  console.error('Failed to start CloudPilot worker:', err instanceof Error ? err.name : 'Startup error');
   process.exit(1);
 });

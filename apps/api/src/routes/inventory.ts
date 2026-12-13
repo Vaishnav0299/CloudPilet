@@ -1,5 +1,7 @@
 import {
   and,
+  asc,
+  sql,
   auditLogs,
   cloudAccounts,
   cloudResources,
@@ -21,6 +23,7 @@ import {
   sanitizeMetadata,
   type AuditLogDto,
   type CloudResourceDto,
+  type InventoryGroup,
   type SyncRunDto,
 } from '@cloudpilot/shared';
 import { zValidator } from '@hono/zod-validator';
@@ -36,15 +39,57 @@ const resourcesQuerySchema = paginationQuerySchema.extend({
   kind: cloudResourceKindSchema.optional(),
   providerResourceType: z.string().trim().min(1).max(64).optional(),
   status: cloudResourceStatusSchema.optional(),
+  tag: z.string().trim().min(1).max(120).optional(),
+  sort: z.enum(['recent', 'oldest', 'name', 'name_desc', 'region', 'status']).default('recent'),
   region: z.string().min(1).max(64).optional(),
   search: z.string().trim().max(120).optional(),
   includeDeleted: z.enum(['true', 'false']).optional(),
 });
 
+function cloudflareConsoleLink(resource: typeof cloudResources.$inferSelect, account: string) {
+  if (resource.providerId !== 'cloudflare' || !/^[0-9a-f]{32}$/i.test(account)) return null;
+  const base = `https://dash.cloudflare.com/${account}`;
+  const zone = resource.metadata.zoneName;
+  if (typeof zone === 'string' && /^[a-z0-9][a-z0-9.-]+[a-z0-9]$/i.test(zone)) {
+    return `${base}/${zone}/dns/records`;
+  }
+  const id = resource.externalId.split(':').at(-1);
+  if (!id || !/^[a-z0-9_-]+$/i.test(id)) return null;
+  switch (resource.providerResourceType) {
+    case 'cloudflare.worker': return `${base}/workers/services/view/${id}/production`;
+    case 'cloudflare.d1_database': return `${base}/workers/d1/databases/${id}`;
+    case 'cloudflare.r2_bucket': return `${base}/r2/default/buckets/${id}`;
+    default: return null;
+  }
+}
+
+const joinAccount = and(
+  eq(cloudResources.cloudAccountId, cloudAccounts.id),
+  eq(cloudResources.workspaceId, cloudAccounts.workspaceId),
+  eq(cloudResources.providerId, cloudAccounts.providerId),
+);
+
 export function createInventoryRouter(deps: AppDeps): Hono<AppEnv> {
   const router = new Hono<AppEnv>();
 
   router.use('*', requireAuth(deps));
+
+  router.get(
+    '/:workspaceId/inventory-summary',
+    requireWorkspacePermission(deps, 'resource:read'),
+    async (c) => {
+      const { workspaceId } = c.get('workspace');
+      const { cloudAccountId, providerId, kind, providerResourceType, region, status } = cloudResources;
+      const items: InventoryGroup[] = await deps.db
+        .select({ cloudAccountId, providerId, kind, resourceType: providerResourceType, region, status, count: count() })
+        .from(cloudResources)
+        .innerJoin(cloudAccounts, joinAccount)
+        .where(and(eq(cloudResources.workspaceId, workspaceId), isNull(cloudResources.deletedAt)))
+        .groupBy(cloudAccountId, providerId, kind, providerResourceType, region, status)
+        .orderBy(asc(providerId), asc(kind), asc(region), asc(status));
+      return c.json({ items });
+    },
+  );
 
   router.get(
     '/:workspaceId/resources',
@@ -86,45 +131,57 @@ export function createInventoryRouter(deps: AppDeps): Hono<AppEnv> {
         conditions.push(isNull(cloudResources.deletedAt));
       }
 
+      if (query.search) {
+        conditions.push(sql`strpos(lower(concat_ws(' ', ${cloudResources.name},
+          ${cloudResources.externalId}, ${cloudResources.region}, ${cloudResources.kind},
+          ${cloudResources.providerId}, ${cloudResources.providerResourceType}, ${cloudAccounts.displayName},
+          ${cloudResources.tags}::text)), lower(${query.search}::text)) > 0`);
+      }
+      if (query.tag) {
+        conditions.push(sql`exists (select 1 from jsonb_each_text(${cloudResources.tags}) as tag
+          where strpos(lower(tag.key || '=' || tag.value), lower(${query.tag}::text)) > 0)`);
+      }
+      const order = {
+        recent: desc(cloudResources.lastSeenAt), oldest: asc(cloudResources.lastSeenAt),
+        name: asc(cloudResources.name), name_desc: desc(cloudResources.name),
+        region: asc(cloudResources.region), status: asc(cloudResources.status),
+      }[query.sort];
       const whereClause = and(...conditions);
+      const [total] = await deps.db.select({ value: count() }).from(cloudResources)
+        .innerJoin(cloudAccounts, joinAccount).where(whereClause);
 
       const rows = await deps.db
         .select({
           resource: cloudResources,
           accountDisplayName: cloudAccounts.displayName,
+          externalAccountId: cloudAccounts.externalAccountId,
           accountLastSyncedAt: cloudAccounts.lastSyncedAt,
           accountLastSyncStatus: cloudAccounts.lastSyncStatus,
           accountScopeStatuses: cloudAccounts.scopeStatuses,
         })
         .from(cloudResources)
-        .innerJoin(cloudAccounts, eq(cloudResources.cloudAccountId, cloudAccounts.id))
+        .innerJoin(cloudAccounts, joinAccount)
         .where(whereClause)
-        .orderBy(desc(cloudResources.lastSeenAt), desc(cloudResources.id));
+        .orderBy(order, desc(cloudResources.id))
+        .limit(query.limit)
+        .offset(offset);
 
-      const filtered = query.search
-        ? rows.filter((r) => {
-            const term = query.search!.toLowerCase();
-            return (
-              r.resource.name.toLowerCase().includes(term) ||
-              r.resource.externalId.toLowerCase().includes(term) ||
-              r.resource.region.toLowerCase().includes(term) ||
-              (r.resource.providerResourceType?.toLowerCase().includes(term) ?? false)
-            );
-          })
-        : rows;
-
-      const totalCount = filtered.length;
-      const sliced = filtered.slice(offset, offset + query.limit);
-      const nextOffset = offset + sliced.length;
+      const totalCount = total?.value ?? 0;
+      const nextOffset = offset + rows.length;
       const nextCursor = nextOffset < totalCount ? encodeOffsetCursor(nextOffset) : null;
 
-      const items: CloudResourceDto[] = sliced.map((row) => {
+      const items: CloudResourceDto[] = rows.map((row) => {
         const scopeStale = Boolean(
           row.resource.scopeKey &&
             row.accountScopeStatuses?.some(
               (s) => s.scopeKey === row.resource.scopeKey && s.stale,
             ),
         );
+        const providerStatus = row.resource.metadata.cfStatus ?? row.resource.metadata.latestStageStatus;
+        const metadata = sanitizeMetadata(row.resource.metadata);
+        // Earlier Cloudflare syncs retained previews of DNS record values.
+        delete metadata.contentPreview;
+        delete metadata.latestDeploymentUrl;
         return {
           id: row.resource.id,
           workspaceId: row.resource.workspaceId,
@@ -137,8 +194,13 @@ export function createInventoryRouter(deps: AppDeps): Hono<AppEnv> {
           region: row.resource.region,
           status: row.resource.status,
           tags: row.resource.tags,
-          metadata: sanitizeMetadata(row.resource.metadata),
-          providerResourceType: row.resource.providerResourceType ?? null,
+          metadata,
+          providerStatus: typeof providerStatus === 'string' ? providerStatus :
+            row.resource.providerId === 'mock' ? row.resource.status : null,
+          providerResourceType: row.resource.providerResourceType ?? `${row.resource.providerId}.${row.resource.kind}`,
+          capabilities: { inspect: true, readOnly: true },
+          lastSyncedAt: row.resource.lastSeenAt.toISOString(),
+          consoleUrl: cloudflareConsoleLink(row.resource, row.externalAccountId),
           parentExternalId: row.resource.parentExternalId ?? null,
           scopeKey: row.resource.scopeKey ?? null,
           firstSeenAt: row.resource.firstSeenAt.toISOString(),
@@ -193,7 +255,8 @@ export function createInventoryRouter(deps: AppDeps): Hono<AppEnv> {
           accountProviderId: cloudAccounts.providerId,
         })
         .from(syncRuns)
-        .innerJoin(cloudAccounts, eq(syncRuns.cloudAccountId, cloudAccounts.id))
+        .innerJoin(cloudAccounts, and(eq(syncRuns.cloudAccountId, cloudAccounts.id),
+          eq(syncRuns.workspaceId, cloudAccounts.workspaceId)))
         .where(eq(syncRuns.workspaceId, ws.workspaceId))
         .orderBy(desc(syncRuns.createdAt), desc(syncRuns.id))
         .limit(query.limit)

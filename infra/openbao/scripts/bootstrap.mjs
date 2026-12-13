@@ -56,7 +56,8 @@ function ensureTlsCertificates() {
   );
 
   try {
-    chmodSync(serverKey, 0o644);
+    chmodSync(caKey, 0o600);
+    chmodSync(serverKey, 0o640);
     chmodSync(serverCert, 0o644);
     chmodSync(caCert, 0o644);
   } catch {
@@ -87,7 +88,7 @@ async function main() {
 
   const up = spawnSync(
     'docker-compose',
-    ['-p', 'cloudpilot-secure', '-f', 'docker-compose.secure.yml', 'up', '-d', '--force-recreate'],
+    ['-p', 'cloudpilot-secure', '-f', 'docker-compose.secure.yml', 'up', '-d'],
     {
       cwd: REPO_ROOT,
       stdio: 'inherit',
@@ -104,7 +105,13 @@ async function main() {
   const initJson = initStatus.json();
 
   let initMaterial;
-  if (!initJson?.initialized) {
+  if (!initStatus.ok || typeof initJson?.initialized !== 'boolean') {
+    throw new Error('Cannot confirm OpenBao initialization status');
+  }
+  if (!initJson.initialized) {
+    if (existsSync(initPath)) {
+      throw new Error('Existing operator material belongs to another storage instance');
+    }
     const initResp = await tlsRequest('/v1/sys/init', {
       method: 'PUT',
       body: JSON.stringify({
@@ -174,6 +181,19 @@ async function main() {
       throw new Error(
         `Failed to mount secret KV v2 (HTTP ${mountCreate.status}): ${mountCreate.text()}`,
       );
+    }
+    // A new mount can return 404 or 5xx until its first initialization finishes.
+    for (let attempt = 1; attempt <= 15; attempt++) {
+      const retention = await tlsRequest('/v1/secret/config', {
+        method: 'POST',
+        token: bootstrapToken,
+        body: JSON.stringify({ max_versions: 1 }),
+      });
+      if (retention.ok) break;
+      if (attempt === 15 || retention.status === 403) {
+        throw new Error(`Failed to set KV version retention (HTTP ${retention.status})`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
   }
 

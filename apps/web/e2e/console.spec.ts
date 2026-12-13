@@ -81,6 +81,7 @@ test.describe('CloudPilot live console E2E', () => {
     await page.getByLabel('Display name').fill('Mock Sandbox E2E');
     await page.getByLabel('Read-only API token').fill(secretToken);
     await page.getByLabel('Simulation scenario').selectOption('rate_limited_once');
+    await page.getByRole('button', { name: 'Review connection' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Connect account', exact: true }).click();
 
     await expect(page.getByText('Connected "Mock Sandbox E2E"')).toBeVisible();
@@ -99,11 +100,29 @@ test.describe('CloudPilot live console E2E', () => {
       timeout: 20_000,
     });
 
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(page.getByText('By category')).toBeVisible();
+    await expect(page.getByText('Connected accounts').locator('..').getByText('1')).toBeVisible();
+    await expect(page.getByText('Resources', { exact: true }).locator('..').getByText('6')).toBeVisible();
+    if (process.env.CLOUDPILOT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: `${process.env.CLOUDPILOT_SCREENSHOT_DIR}/overview.png`, fullPage: true });
+    }
+    await page.getByRole('button', { name: 'Infrastructure', exact: true }).click();
+    await page.getByRole('button', { name: 'View 6 resources' }).click();
+    await expect(page.getByLabel('Account', { exact: true })).not.toHaveValue('');
+    await page.getByLabel('Region', { exact: true }).fill('us-east-1');
+    await page.getByLabel('Tag', { exact: true }).fill('tier=app');
+    await page.getByLabel('Sort by').selectOption('name');
+    await expect(page.getByText('sandbox-api-01').first()).toBeVisible();
+    await expect(page.getByText('sandbox-postgres-main').first()).not.toBeVisible();
+    await page.getByRole('button', { name: 'Cloud Accounts', exact: true }).click();
+
     // 5. Onboard second Mock account that fails auth on sync -> surfaces Disconnected & Stale states
     await page.getByRole('button', { name: 'Connect cloud account', exact: true }).first().click();
     await page.getByLabel('Display name').fill('Mock Disconnected E2E');
     await page.getByLabel('Read-only API token').fill(`mock_fail_${unique}`);
     await page.getByLabel('Simulation scenario').selectOption('auth_failed_on_sync');
+    await page.getByRole('button', { name: 'Review connection' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Connect account', exact: true }).click();
 
     await expect(page.getByText('Disconnected', { exact: true }).first()).toBeVisible({
@@ -112,7 +131,7 @@ test.describe('CloudPilot live console E2E', () => {
     await expect(page.getByRole('button', { name: 'Reconnect', exact: true }).first()).toBeVisible();
 
     // 6. Verify Resources filters, detail modal, Disconnected & Stale banners, and no secret leaks
-    await page.getByRole('button', { name: 'Resources', exact: true }).click();
+    await page.getByRole('button', { name: 'Resource Inventory', exact: true }).click();
     await expect(page.getByText('sandbox-core-vpc').first()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/1 cloud account is disconnected/i)).toBeVisible();
     await expect(page.getByText(/stale data from 1 account/i)).toBeVisible();
@@ -149,7 +168,7 @@ test.describe('CloudPilot live console E2E', () => {
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(page.getByText('Succeeded', { exact: true }).first()).toBeVisible();
 
-    await page.getByRole('button', { name: 'Audit Log', exact: true }).click();
+    await page.getByRole('button', { name: 'Audit Logs', exact: true }).click();
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(page.getByText('cloud_account.onboarded').first()).toBeVisible();
 
@@ -164,7 +183,7 @@ test.describe('CloudPilot live console E2E', () => {
     await expect(
       viewerPage.getByRole('heading', { name: 'Resource Inventory', exact: true }),
     ).toBeVisible();
-    await viewerPage.getByRole('button', { name: 'Audit Log', exact: true }).click();
+    await viewerPage.getByRole('button', { name: 'Audit Logs', exact: true }).click();
     await expect(
       viewerPage.getByRole('heading', { name: 'Permission denied', exact: true }),
     ).toBeVisible();
@@ -198,7 +217,7 @@ test.describe('CloudPilot live console E2E', () => {
 
     await page.getByRole('button', { name: 'Open navigation menu' }).click();
     await expect(page.getByRole('dialog', { name: 'Navigation menu' })).toBeVisible();
-    await page.getByRole('dialog', { name: 'Navigation menu' }).getByRole('button', { name: 'Resources', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Navigation menu' }).getByRole('button', { name: 'Resource Inventory', exact: true }).click();
     await assertNoOverflow();
 
     await page.getByRole('button', { name: 'Open navigation menu' }).click();
@@ -400,7 +419,7 @@ test.describe('CloudPilot live console E2E', () => {
             {
               providerId: 'cloudflare',
               displayName: 'Cloudflare',
-              description: 'Read-only Cloudflare zones, DNS, Workers, Pages, and R2.',
+              description: 'Cloudflare account, zones, DNS records, Workers, Pages, R2, D1, KV, tunnels and queues.',
               integrationOrder: 2,
               enabled: true,
               requiresSecureSecretStore: true,
@@ -457,6 +476,12 @@ test.describe('CloudPilot live console E2E', () => {
       });
     });
 
+    await page.route('**/api/workspaces/ws-cf-e2e/inventory-summary', (route) => route.fulfill({
+      json: { items: mockResources.map((r) => ({
+        cloudAccountId: r.cloudAccountId, resourceType: r.providerResourceType, count: 1,
+      })) },
+    }));
+
     await page.route('**/api/workspaces/ws-cf-e2e/resources**', (route) => {
       const url = new URL(route.request().url());
       const typeFilter = url.searchParams.get('providerResourceType');
@@ -481,7 +506,14 @@ test.describe('CloudPilot live console E2E', () => {
     await page.getByLabel('Display name').fill('Cloudflare Production E2E');
     await page.getByLabel('Cloudflare Account ID').fill(cfAccountId);
     await page.getByLabel('API Token Type').selectOption('user');
+    if (process.env.CLOUDPILOT_SCREENSHOT_DIR) {
+      await page.screenshot({
+        path: `${process.env.CLOUDPILOT_SCREENSHOT_DIR}/cloudflare-connect.png`,
+        animations: 'disabled',
+      });
+    }
     await page.getByLabel('Scoped Cloudflare API Token').fill(cfSecret);
+    await page.getByRole('button', { name: 'Review connection' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Connect account', exact: true }).click();
 
     await expect(page.getByText('Connected "Cloudflare Production E2E"')).toBeVisible();
@@ -505,6 +537,7 @@ test.describe('CloudPilot live console E2E', () => {
     if (process.env.CLOUDPILOT_SCREENSHOT_DIR) {
       await page.screenshot({
         path: `${process.env.CLOUDPILOT_SCREENSHOT_DIR}/cloudflare-inventory.png`,
+        animations: 'disabled',
         fullPage: true,
       });
     }
@@ -517,6 +550,7 @@ test.describe('CloudPilot live console E2E', () => {
     if (process.env.CLOUDPILOT_SCREENSHOT_DIR) {
       await page.screenshot({
         path: `${process.env.CLOUDPILOT_SCREENSHOT_DIR}/cloudflare-accounts.png`,
+        animations: 'disabled',
         fullPage: true,
       });
     }

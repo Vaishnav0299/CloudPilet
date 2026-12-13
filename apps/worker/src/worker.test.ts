@@ -149,6 +149,43 @@ describe('CloudPilot sync worker processor', () => {
     );
   });
 
+  it('rejects a job with another workspace and ignores a completed delivery', async () => {
+    const payload = { syncRunId: 'run-duplicate', workspaceId, cloudAccountId: accountId,
+      correlationId: 'corr-duplicate', trigger: 'manual' as const };
+    await db.insert(syncRuns).values({
+      id: payload.syncRunId, workspaceId, cloudAccountId: accountId, status: 'succeeded',
+      correlationId: payload.correlationId, trigger: payload.trigger,
+    });
+    await expect(processSyncJob({ ...payload, workspaceId: 'other' }, { db, secretStore, registry }))
+      .rejects.toBeInstanceOf(UnrecoverableError);
+    await expect(processSyncJob(payload, { db, secretStore, registry })).resolves.toMatchObject({ created: 0 });
+    const [run] = await db.select().from(syncRuns).where(eq(syncRuns.id, payload.syncRunId));
+    expect(run?.status).toBe('succeeded');
+  });
+
+  it('recovers interrupted publication and releases terminal jobs without touching live jobs', async () => {
+    const run = {
+      id: 'pending-job', workspaceId, cloudAccountId: accountId, trigger: 'manual' as const,
+      correlationId: 'correlation', createdAt: new Date(Date.now() - 120_000),
+    };
+    await db.insert(syncRuns).values(run);
+    const queue = {
+      jobState: async () => 'unknown',
+      enqueueSync: async (payload: { syncRunId: string }) => payload.syncRunId,
+    };
+    expect(await enqueueDueScheduledSyncs({ db, intervalMinutes: 0, queue })).toBe(1);
+    const [published] = await db.select().from(syncRuns);
+    expect(published?.jobId).toBe(run.id);
+    await db.update(syncRuns).set({ status: 'running', startedAt: run.createdAt });
+    queue.jobState = async () => 'active';
+    await enqueueDueScheduledSyncs({ db, intervalMinutes: 0, queue });
+    expect((await db.select().from(syncRuns))[0]?.status).toBe('running');
+    queue.jobState = async () => 'failed';
+    await enqueueDueScheduledSyncs({ db, intervalMinutes: 0, queue });
+    expect((await db.select().from(syncRuns))[0]?.errorCode).toBe('WORKER_INTERRUPTED');
+    expect((await db.select().from(cloudAccounts))[0]?.status).toBe('error');
+  });
+
   it('maps permission_denied and auth_failed errors to explicit account statuses', async () => {
     await secretStore.putSecret(secretRef, {
       apiToken: 'mock_token_123456',
@@ -283,6 +320,9 @@ describe('CloudPilot sync worker processor', () => {
       }),
     );
 
+    secretStore.getRealProviderReadiness = async () => ({
+      ready: true, mode: 'hardened', tlsEnabled: true, rootTokenProhibitedOk: true,
+    });
     await secretStore.putSecret(cfSecretRef, {
       accountId: cfAccountId,
       tokenType: 'user',

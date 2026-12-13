@@ -107,6 +107,7 @@ export function CloudAccountsView({
   const canSync = hasPermission(role, 'cloud_account:sync');
   const canDisconnect = hasPermission(role, 'cloud_account:disconnect');
 
+  const [reviewing, setReviewing] = useState(false);
   const [onboardOpen, setOnboardOpen] = useState(false);
   const [reconnectTarget, setReconnectTarget] = useState<CloudAccountDto | null>(null);
   const [disconnectTarget, setDisconnectTarget] = useState<CloudAccountDto | null>(null);
@@ -135,6 +136,7 @@ export function CloudAccountsView({
   const accountsQuery = useQuery({
     queryKey: ['cloud-accounts', workspaceId],
     queryFn: () => api.listCloudAccounts(workspaceId),
+    staleTime: 0,
     refetchInterval: (query) => {
       const hasSyncing = query.state.data?.items.some((item) => item.status === 'syncing');
       return hasSyncing ? 2000 : false;
@@ -142,16 +144,14 @@ export function CloudAccountsView({
   });
 
   const overviewResourcesQuery = useQuery({
-    queryKey: ['account-overview-resources', workspaceId, overviewTarget?.id],
-    queryFn: () =>
-      api.listResources(workspaceId, {
-        cloudAccountId: overviewTarget!.id,
-        limit: 200,
-      }),
+    queryKey: ['inventory-summary', workspaceId],
+    queryFn: () => api.inventorySummary(workspaceId),
+    staleTime: 0,
     enabled: Boolean(overviewTarget),
   });
 
   function clearCredentialInputs() {
+    setReviewing(false);
     setApiToken('');
     setCfAccountId('');
   }
@@ -199,6 +199,8 @@ export function CloudAccountsView({
       await queryClient.invalidateQueries({ queryKey: ['resources', workspaceId] });
     },
     onError: (err) => {
+      setReviewing(false);
+      setApiToken('');
       setFormError(err instanceof Error ? err.message : 'Unable to connect account');
     },
   });
@@ -234,6 +236,7 @@ export function CloudAccountsView({
       await queryClient.invalidateQueries({ queryKey: ['sync-runs', workspaceId] });
     },
     onError: (err) => {
+      setApiToken('');
       setFormError(err instanceof Error ? err.message : 'Credential update failed');
     },
   });
@@ -287,13 +290,14 @@ export function CloudAccountsView({
     (p) => p.providerId === onboardProviderId,
   );
   const selectedProviderBlocked =
-    Boolean(selectedProviderDescriptor?.requiresSecureSecretStore) &&
-    selectedProviderDescriptor?.secretsReady === false;
+    onboardProviderId === 'cloudflare' &&
+    (!selectedProviderDescriptor?.enabled || selectedProviderDescriptor.secretsReady !== true);
 
   const overviewCountsByType = new Map<string, number>();
   for (const item of overviewResourcesQuery.data?.items ?? []) {
-    const key = item.providerResourceType ?? item.kind;
-    overviewCountsByType.set(key, (overviewCountsByType.get(key) ?? 0) + 1);
+    if (item.cloudAccountId !== overviewTarget?.id) continue;
+    const key = item.resourceType ?? item.kind;
+    overviewCountsByType.set(key, (overviewCountsByType.get(key) ?? 0) + item.count);
   }
 
   return (
@@ -302,8 +306,7 @@ export function CloudAccountsView({
         <div>
           <h1 className="text-xl font-semibold text-foreground">Cloud Accounts</h1>
           <p className="text-sm text-muted-foreground">
-            Connect read-only provider accounts. Credentials are stored in OpenBao; PostgreSQL retains
-            only opaque references.
+            Connect accounts to discover resources. OpenBao stores the credentials.
           </p>
         </div>
         {canOnboard ? (
@@ -348,6 +351,12 @@ export function CloudAccountsView({
         </div>
       )}
 
+      {(syncMutation.error || validateMutation.error || disconnectMutation.error) && (
+        <p role="alert" className="text-sm text-[var(--status-danger-fg)]">
+          {(syncMutation.error ?? validateMutation.error ?? disconnectMutation.error)?.message}
+        </p>
+      )}
+
       {/* Provider registry & capability summary */}
       <section aria-label="Provider capabilities" className="rounded-md border border-border bg-card p-4">
         <h2 className="text-sm font-semibold text-foreground">Registered Providers &amp; Capabilities</h2>
@@ -356,29 +365,22 @@ export function CloudAccountsView({
         ) : providersQuery.error ? (
           <p className="mt-2 text-sm text-[var(--status-danger-fg)]">Unable to load provider list.</p>
         ) : (
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {providersQuery.data?.items.map((provider) => (
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {providersQuery.data?.items.filter((provider) => provider.enabled).map((provider) => (
               <div
                 key={provider.providerId}
                 className="rounded-md border border-border bg-background p-3 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-foreground">{provider.displayName}</span>
-                  {!provider.enabled ? (
-                    <Badge tone="neutral">Planned</Badge>
-                  ) : provider.requiresSecureSecretStore && provider.secretsReady === false ? (
+                  {provider.requiresSecureSecretStore && provider.secretsReady === false ? (
                     <Badge tone="warning">Hardened OpenBao needed</Badge>
                   ) : (
                     <Badge tone="success">Enabled</Badge>
                   )}
                 </div>
                 <p className="mt-1 text-muted-foreground">{provider.description}</p>
-                {provider.enabled && (
-                  <p className="mt-2 font-mono text-[11px] text-muted-foreground">
-                    read-only: {String(provider.capabilities.readOnlyVerified)} | mutations:{' '}
-                    {String(provider.capabilities.mutationsSupported)}
-                  </p>
-                )}
+
               </div>
             ))}
           </div>
@@ -432,7 +434,7 @@ export function CloudAccountsView({
                     <td className="px-4 py-3">
                       <ProviderBadge providerId={account.providerId} />
                       <div className="text-xs text-muted-foreground">
-                        {account.capabilities.readOnlyVerified ? 'Read-only verified' : 'Unverified'}
+                        {account.capabilities.mutationsSupported ? 'Provider access' : 'Read-only inventory'}
                       </div>
                     </td>
                     <td className="px-4 py-3">
@@ -627,192 +629,214 @@ export function CloudAccountsView({
           <DialogHeader>
             <DialogTitle>Connect cloud account</DialogTitle>
             <DialogDescription>
-              Credentials are validated once, stored exclusively in OpenBao, and never persisted to
-              browser storage or PostgreSQL.
+              {reviewing ? 'Review this connection before validating your credentials.' :
+                'Choose a provider and enter read-only credentials.'}
             </DialogDescription>
           </DialogHeader>
           <form
             onSubmit={(e) => {
               e.preventDefault();
               setFormError(null);
+              if (selectedProviderBlocked || onboardMutation.isPending) return;
+              if (!reviewing) {
+                setReviewing(true);
+                return;
+              }
               onboardMutation.mutate();
             }}
             className="space-y-4"
           >
-            <div className="space-y-1.5">
-              <Label htmlFor="onboard-provider">Cloud provider</Label>
-              <select
-                id="onboard-provider"
-                value={onboardProviderId}
-                onChange={(e) => {
-                  clearCredentialInputs();
-                  setFormError(null);
-                  setOnboardProviderId(e.target.value as 'mock' | 'cloudflare');
-                }}
-                className="min-h-11 sm:min-h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground"
-              >
-                <option value="mock">Mock Cloud (Phase 1 Simulator)</option>
-                <option value="cloudflare">Cloudflare (Read-Only Inventory)</option>
-              </select>
-            </div>
-
-            {selectedProviderBlocked && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-md border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-xs text-[var(--status-warning-fg)]"
-              >
-                <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <span>
-                  {selectedProviderDescriptor?.unavailableReason ??
-                    'Real provider onboarding requires hardened TLS + non-root OpenBao.'}
-                </span>
+            {reviewing && (
+              <div className="space-y-2 text-sm">
+                <p className="font-medium">{displayName}</p>
+                <p>{onboardProviderId === 'cloudflare'
+                  ? `Cloudflare · ${cfTokenType}-owned token · ${cfAccountId}`
+                  : `Mock Cloud · ${environment} · ${scenario}`}</p>
+                <p className="text-muted-foreground">
+                  CloudPilot will verify access, store the token in OpenBao and start a read-only inventory sync.
+                </p>
               </div>
             )}
+            <fieldset hidden={reviewing} className="min-w-0 space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="onboard-provider">Cloud provider</Label>
+                <select
+                  id="onboard-provider"
+                  value={onboardProviderId}
+                  onChange={(e) => {
+                    clearCredentialInputs();
+                    setFormError(null);
+                    setOnboardProviderId(e.target.value as 'mock' | 'cloudflare');
+                  }}
+                  className="min-h-11 sm:min-h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground"
+                >
+                  <option value="mock">Mock Cloud (Simulator)</option>
+                  <option value="cloudflare">Cloudflare (Read-Only Inventory)</option>
+                </select>
+              </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="onboard-name">Display name</Label>
-              <Input
-                id="onboard-name"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={
-                  onboardProviderId === 'cloudflare'
-                    ? 'Cloudflare Production'
-                    : 'Sandbox Mock Account'
-                }
-                required
-                minLength={2}
-              />
-            </div>
+              {selectedProviderBlocked && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-md border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-xs text-[var(--status-warning-fg)]"
+                >
+                  <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {selectedProviderDescriptor?.unavailableReason ??
+                      'Real provider onboarding requires hardened TLS + non-root OpenBao.'}
+                  </span>
+                </div>
+              )}
 
-            {onboardProviderId === 'cloudflare' ? (
-              <>
-                <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="onboard-name">Display name</Label>
+                <Input
+                  id="onboard-name"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder={
+                    onboardProviderId === 'cloudflare'
+                      ? 'Cloudflare Production'
+                      : 'Sandbox Mock Account'
+                  }
+                  required
+                  minLength={2}
+                />
+              </div>
+
+              {onboardProviderId === 'cloudflare' ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="onboard-cf-account-id">Cloudflare Account ID</Label>
+                      <Input
+                        id="onboard-cf-account-id"
+                        value={cfAccountId}
+                        onChange={(e) => setCfAccountId(e.target.value)}
+                        placeholder="32-char hexadecimal ID"
+                        required
+                        pattern="[a-fA-F0-9]{32}"
+                        minLength={32}
+                        maxLength={32}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="onboard-cf-token-type">API Token Type</Label>
+                      <select
+                        id="onboard-cf-token-type"
+                        value={cfTokenType}
+                        onChange={(e) => setCfTokenType(e.target.value as 'user' | 'account')}
+                        className="min-h-11 sm:min-h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground"
+                      >
+                        <option value="user">User-owned API token</option>
+                        <option value="account">Account-owned API token</option>
+                      </select>
+                    </div>
+                  </div>
+
                   <div className="space-y-1.5">
-                    <Label htmlFor="onboard-cf-account-id">Cloudflare Account ID</Label>
+                    <Label htmlFor="onboard-token">Scoped Cloudflare API Token</Label>
                     <Input
-                      id="onboard-cf-account-id"
-                      value={cfAccountId}
-                      onChange={(e) => setCfAccountId(e.target.value)}
-                      placeholder="32-char hexadecimal ID"
+                      id="onboard-token"
+                      type="password"
+                      autoComplete="new-password"
+                      value={apiToken}
+                      onChange={(e) => setApiToken(e.target.value)}
+                      placeholder="Read-only scoped Bearer token"
                       required
-                      minLength={32}
-                      maxLength={32}
+                      minLength={16}
                     />
                   </div>
+
+                  <div className="space-y-1.5 rounded-md border border-border bg-secondary/50 p-3 text-xs text-muted-foreground">
+                    <div className="flex items-center justify-between font-medium text-foreground">
+                      <span>Required read-only Cloudflare permissions</span>
+                      <a
+                        href={cfTokenType === 'account'
+                          ? 'https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/'
+                          : 'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/'}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-primary hover:underline"
+                      >
+                        <span>Token guide</span>
+                        <ExternalLink className="size-3" aria-hidden="true" />
+                      </a>
+                    </div>
+                    <p>Create a scoped token for this account. Grant Account Settings Read and choose
+                      Zone Read and DNS Read for the zones to include.</p>
+                    <p>Use metadata read access for Workers, Pages, R2, D1, Workers KV and Queues.
+                      Grant Cloudflare Tunnel Read for tunnels.</p>
+                  </div>
+                </>
+              ) : (
+                <>
                   <div className="space-y-1.5">
-                    <Label htmlFor="onboard-cf-token-type">API Token Type</Label>
-                    <select
-                      id="onboard-cf-token-type"
-                      value={cfTokenType}
-                      onChange={(e) => setCfTokenType(e.target.value as 'user' | 'account')}
-                      className="min-h-11 sm:min-h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground"
-                    >
-                      <option value="user">User-owned API token</option>
-                      <option value="account">Account-owned API token</option>
-                    </select>
+                    <Label htmlFor="onboard-token">Read-only API token</Label>
+                    <Input
+                      id="onboard-token"
+                      type="password"
+                      autoComplete="new-password"
+                      value={apiToken}
+                      onChange={(e) => setApiToken(e.target.value)}
+                      placeholder="mock_readonly_token_01"
+                      required
+                      minLength={8}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Use a sample token such as mock_readonly_token_01 for six simulated resources in the healthy scenario.
+                      Prefix with <code className="font-mono">invalid_</code> to test auth failure or{' '}
+                      <code className="font-mono">denied_</code> to test permission denial.
+                    </p>
                   </div>
-                </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="onboard-token">Scoped Cloudflare API Token</Label>
-                  <Input
-                    id="onboard-token"
-                    type="password"
-                    autoComplete="new-password"
-                    value={apiToken}
-                    onChange={(e) => setApiToken(e.target.value)}
-                    placeholder="Read-only scoped Bearer token"
-                    required
-                    minLength={16}
-                  />
-                </div>
-
-                <div className="space-y-1.5 rounded-md border border-border bg-secondary/50 p-3 text-xs text-muted-foreground">
-                  <div className="flex items-center justify-between font-medium text-foreground">
-                    <span>Required read-only Cloudflare permissions</span>
-                    <a
-                      href="https://developers.cloudflare.com/fundamentals/api/get-started/create-token/"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-primary hover:underline"
-                    >
-                      <span>Token guide</span>
-                      <ExternalLink className="size-3" aria-hidden="true" />
-                    </a>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="onboard-env">Environment</Label>
+                      <select
+                        id="onboard-env"
+                        value={environment}
+                        onChange={(e) =>
+                          setEnvironment(e.target.value as 'sandbox' | 'staging' | 'production')
+                        }
+                        className="min-h-11 sm:min-h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground"
+                      >
+                        <option value="sandbox">sandbox</option>
+                        <option value="staging">staging</option>
+                        <option value="production">production</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="onboard-scenario">Simulation scenario</Label>
+                      <select
+                        id="onboard-scenario"
+                        value={scenario}
+                        onChange={(e) =>
+                          setScenario(
+                            e.target.value as
+                              | 'healthy'
+                              | 'degraded'
+                              | 'rate_limited_once'
+                              | 'permission_denied'
+                              | 'auth_failed_on_sync'
+                              | 'empty',
+                          )
+                        }
+                        className="min-h-11 sm:min-h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground"
+                      >
+                        <option value="healthy">healthy</option>
+                        <option value="degraded">degraded</option>
+                        <option value="rate_limited_once">rate_limited_once</option>
+                        <option value="permission_denied">permission_denied</option>
+                        <option value="auth_failed_on_sync">auth_failed_on_sync</option>
+                        <option value="empty">empty</option>
+                      </select>
+                    </div>
                   </div>
-                  <p className="font-mono text-[11px]">
-                    Account Settings:Read, Zone:Read, DNS:Read, Workers Scripts:Read, Cloudflare
-                    Pages:Read, Workers R2 Storage:Read. Do not use Global API Keys or write scopes.
-                  </p>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="space-y-1.5">
-                  <Label htmlFor="onboard-token">Read-only API token</Label>
-                  <Input
-                    id="onboard-token"
-                    type="password"
-                    autoComplete="new-password"
-                    value={apiToken}
-                    onChange={(e) => setApiToken(e.target.value)}
-                    placeholder="mock_readonly_token_01"
-                    required
-                    minLength={8}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Prefix with <code className="font-mono">invalid_</code> to test auth failure or{' '}
-                    <code className="font-mono">denied_</code> to test permission denial.
-                  </p>
-                </div>
+                </>
+              )}
 
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="onboard-env">Environment</Label>
-                    <select
-                      id="onboard-env"
-                      value={environment}
-                      onChange={(e) =>
-                        setEnvironment(e.target.value as 'sandbox' | 'staging' | 'production')
-                      }
-                      className="min-h-11 sm:min-h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground"
-                    >
-                      <option value="sandbox">sandbox</option>
-                      <option value="staging">staging</option>
-                      <option value="production">production</option>
-                    </select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="onboard-scenario">Simulation scenario</Label>
-                    <select
-                      id="onboard-scenario"
-                      value={scenario}
-                      onChange={(e) =>
-                        setScenario(
-                          e.target.value as
-                            | 'healthy'
-                            | 'degraded'
-                            | 'rate_limited_once'
-                            | 'permission_denied'
-                            | 'auth_failed_on_sync'
-                            | 'empty',
-                        )
-                      }
-                      className="min-h-11 sm:min-h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground"
-                    >
-                      <option value="healthy">healthy</option>
-                      <option value="degraded">degraded</option>
-                      <option value="rate_limited_once">rate_limited_once</option>
-                      <option value="permission_denied">permission_denied</option>
-                      <option value="auth_failed_on_sync">auth_failed_on_sync</option>
-                      <option value="empty">empty</option>
-                    </select>
-                  </div>
-                </div>
-              </>
-            )}
-
+            </fieldset>
             {formError && (
               <p role="alert" className="text-sm text-[var(--status-danger-fg)]">
                 {formError}
@@ -820,14 +844,17 @@ export function CloudAccountsView({
             )}
 
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setOnboardOpen(false)}>
-                Cancel
+              <Button variant="outline" disabled={onboardMutation.isPending} onClick={() => {
+                if (reviewing) setReviewing(false);
+                else { clearCredentialInputs(); setOnboardOpen(false); }
+              }}>
+                {reviewing ? 'Back' : 'Cancel'}
               </Button>
               <Button
                 type="submit"
                 disabled={onboardMutation.isPending || selectedProviderBlocked}
               >
-                {onboardMutation.isPending ? 'Validating & storing...' : 'Connect account'}
+                {onboardMutation.isPending ? 'Validating...' : reviewing ? 'Connect account' : 'Review connection'}
               </Button>
             </div>
           </form>
@@ -852,7 +879,7 @@ export function CloudAccountsView({
                 <div>
                   <div className="text-xs text-muted-foreground">Synchronized resources</div>
                   <div className="font-mono text-base font-semibold text-foreground">
-                    {overviewResourcesQuery.data?.totalCount ?? overviewTarget.resourceCount ?? 0}
+                    {overviewTarget.resourceCount ?? 0}
                   </div>
                 </div>
                 <div>
@@ -900,6 +927,8 @@ export function CloudAccountsView({
                 </h3>
                 {overviewResourcesQuery.isLoading ? (
                   <p className="mt-1 text-xs text-muted-foreground">Loading resource breakdown...</p>
+                ) : overviewResourcesQuery.error ? (
+                  <p role="alert" className="mt-1.5 text-xs">Unable to load the inventory breakdown.</p>
                 ) : overviewCountsByType.size === 0 ? (
                   <p className="mt-1 text-xs text-muted-foreground">
                     No active resources discovered for this account yet.
@@ -1004,7 +1033,7 @@ export function CloudAccountsView({
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setReconnectTarget(null)}>
+              <Button variant="outline" onClick={() => { clearCredentialInputs(); setReconnectTarget(null); }}>
                 Cancel
               </Button>
               <Button type="submit" disabled={reconnectMutation.isPending}>

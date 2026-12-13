@@ -17,7 +17,7 @@ export function DialogContent({
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-950/60" />
       <DialogPrimitive.Content
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-md border border-border bg-card p-5 text-card-foreground shadow-lg focus:outline-none',
+          'fixed left-1/2 top-1/2 z-50 max-h-[90dvh] overflow-y-auto w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-md border border-border bg-card p-5 text-card-foreground shadow-lg focus:outline-none',
           className,
         )}
         {...props}

@@ -14,11 +14,24 @@ import { BullMqSyncQueueProducer } from './queue.js';
 
 async function main() {
   const here = dirname(fileURLToPath(import.meta.url));
+  if (process.env.CLOUDPILOT_USE_APPROLE === 'true') {
+    const role = loadEnv({ path: resolve(here, '../../../infra/openbao/secrets/api.env') });
+    if (role.error || role.parsed?.OPENBAO_SECURITY_MODE !== 'hardened' ||
+        !role.parsed.OPENBAO_ROLE_ID || !role.parsed.OPENBAO_SECRET_ID) {
+      throw new Error('Missing or invalid api AppRole file');
+    }
+  }
   loadEnv({ path: resolve(here, '../../../.env') });
   loadEnv();
   const config = loadApiConfig();
   const { db, pool } = createDatabase(config.DATABASE_URL);
-  const secretStore = new OpenBaoSecretStore(openBaoConfigFromEnv(config));
+  if (process.env.CLOUDPILOT_USE_APPROLE === 'true' && config.OPENBAO_SECURITY_MODE !== 'hardened') {
+    throw new Error('AppRole mode requires hardened OpenBao');
+  }
+  const secretStore = new OpenBaoSecretStore({
+    ...openBaoConfigFromEnv(config),
+    expectedPolicy: 'cloudpilot-api',
+  });
   await secretStore.assertRuntimePolicy();
 
   const registry = new ProviderRegistry();
@@ -70,6 +83,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error('Failed to start CloudPilot API:', err);
+  console.error('Failed to start CloudPilot API:', err instanceof Error ? err.name : 'Startup error');
   process.exit(1);
 });

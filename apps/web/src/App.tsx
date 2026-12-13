@@ -1,9 +1,7 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AuthScreen } from '@/components/AuthScreen';
-import { CloudAccountsView } from '@/components/CloudAccountsView';
 import { ConsoleShell, type NavSection } from '@/components/ConsoleShell';
-import { AuditLogView, MembersView, SyncRunsView } from '@/components/OperationsViews';
 import { ResourcesView } from '@/components/ResourcesView';
 import { ErrorPanel, LoadingPanel } from '@/components/StateViews';
 import { Button } from '@/components/ui/button';
@@ -11,6 +9,15 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { authClient, useSession } from '@/lib/auth-client';
+
+const CloudAccountsView = lazy(() => import('@/components/CloudAccountsView').then((m) => ({ default: m.CloudAccountsView })));
+const operations = () => import('@/components/OperationsViews');
+const AuditLogView = lazy(() => operations().then((m) => ({ default: m.AuditLogView })));
+const MembersView = lazy(() => operations().then((m) => ({ default: m.MembersView })));
+const SyncRunsView = lazy(() => operations().then((m) => ({ default: m.SyncRunsView })));
+const workspaceViews = () => import('@/components/WorkspaceViews');
+const WorkspaceInventory = lazy(() => workspaceViews().then((m) => ({ default: m.WorkspaceInventory })));
+const WorkspaceSettings = lazy(() => workspaceViews().then((m) => ({ default: m.WorkspaceSettings })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -214,18 +221,28 @@ function AuthenticatedConsole({
     return null;
   }
 
+  function showInventory(accountId: string) {
+    setInventoryAccountId(accountId);
+    setSection('resources');
+  }
+
   return (
     <ConsoleShell
       activeSection={section}
-      onSelectSection={setSection}
+      onSelectSection={(next) => {
+        setInventoryAccountId('');
+        setSection(next);
+      }}
       workspaces={workspaces}
       activeWorkspace={activeWorkspace}
       onSelectWorkspace={(wsId) => {
+        setInventoryAccountId('');
         setSelectedWorkspaceId(wsId);
         localStorage.setItem('cloudpilot:workspaceId', wsId);
       }}
       onCreateWorkspace={async (input) => {
         const created = await api.createWorkspace(input);
+        setInventoryAccountId('');
         setSelectedWorkspaceId(created.id);
         localStorage.setItem('cloudpilot:workspaceId', created.id);
         await qc.invalidateQueries({ queryKey: ['workspaces'] });
@@ -235,34 +252,45 @@ function AuthenticatedConsole({
       theme={theme}
       onToggleTheme={onToggleTheme}
     >
-      {section === 'resources' && (
-        <ResourcesView
-          key={`${activeWorkspace.id}-${inventoryAccountId}`}
-          workspaceId={activeWorkspace.id}
-          role={activeWorkspace.role}
-          initialAccountId={inventoryAccountId}
-          onNavigateAccounts={() => setSection('accounts')}
-        />
-      )}
-      {section === 'accounts' && (
-        <CloudAccountsView
-          workspaceId={activeWorkspace.id}
-          role={activeWorkspace.role}
-          onViewResources={(accountId) => {
-            setInventoryAccountId(accountId);
-            setSection('resources');
-          }}
-        />
-      )}
-      {section === 'sync-runs' && (
-        <SyncRunsView workspaceId={activeWorkspace.id} role={activeWorkspace.role} />
-      )}
-      {section === 'audit-logs' && (
-        <AuditLogView workspaceId={activeWorkspace.id} role={activeWorkspace.role} />
-      )}
-      {section === 'members' && (
-        <MembersView workspaceId={activeWorkspace.id} role={activeWorkspace.role} />
-      )}
+      <Suspense key={activeWorkspace.id} fallback={<LoadingPanel message="Loading workspace view..." />}>
+        {(section === 'overview' || section === 'infrastructure') && (
+          <WorkspaceInventory
+            workspaceId={activeWorkspace.id}
+            infrastructure={section === 'infrastructure'}
+            onAccounts={() => setSection('accounts')}
+            onInventory={showInventory}
+          />
+        )}
+        {section === 'settings' && (
+          <WorkspaceSettings workspace={activeWorkspace} theme={theme} onToggleTheme={onToggleTheme} />
+        )}
+        {section === 'resources' && (
+          <ResourcesView
+            key={`${activeWorkspace.id}-${inventoryAccountId}`}
+            workspaceId={activeWorkspace.id}
+            role={activeWorkspace.role}
+            initialAccountId={inventoryAccountId}
+            onNavigateAccounts={() => setSection('accounts')}
+          />
+        )}
+        {section === 'accounts' && (
+          <CloudAccountsView
+            key={activeWorkspace.id}
+            workspaceId={activeWorkspace.id}
+            role={activeWorkspace.role}
+            onViewResources={showInventory}
+          />
+        )}
+        {section === 'sync-runs' && (
+          <SyncRunsView workspaceId={activeWorkspace.id} role={activeWorkspace.role} />
+        )}
+        {section === 'audit-logs' && (
+          <AuditLogView workspaceId={activeWorkspace.id} role={activeWorkspace.role} />
+        )}
+        {section === 'members' && (
+          <MembersView workspaceId={activeWorkspace.id} role={activeWorkspace.role} />
+        )}
+      </Suspense>
     </ConsoleShell>
   );
 }

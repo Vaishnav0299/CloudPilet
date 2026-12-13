@@ -14,6 +14,7 @@ const DEV_ONLY_TOKENS = new Set(['cloudpilot-dev-root-token', 'dev-only-root-tok
 
 export interface OpenBaoConfig {
   address: string;
+  expectedPolicy?: 'cloudpilot-api' | 'cloudpilot-worker';
   token?: string;
   roleId?: string;
   secretId?: string;
@@ -93,6 +94,7 @@ async function sendWithNodeTls(
 
 export class OpenBaoSecretStore implements SecretStore {
   private readonly address: string;
+  private readonly expectedPolicy?: OpenBaoConfig['expectedPolicy'];
   private readonly staticToken?: string;
   private readonly roleId?: string;
   private readonly secretId?: string;
@@ -107,6 +109,7 @@ export class OpenBaoSecretStore implements SecretStore {
 
   constructor(config: OpenBaoConfig) {
     this.address = config.address.replace(/\/+$/, '');
+    this.expectedPolicy = config.expectedPolicy;
     this.staticToken = config.token?.trim() || undefined;
     this.roleId = config.roleId?.trim() || undefined;
     this.secretId = config.secretId?.trim() || undefined;
@@ -299,7 +302,7 @@ export class OpenBaoSecretStore implements SecretStore {
     }
 
     const health = await this.healthCheck();
-    if (!health.healthy || health.initialized !== true || health.sealed === true) {
+    if (!health.healthy || health.initialized !== true || health.sealed !== false) {
       return {
         ready: false,
         mode: this.securityMode,
@@ -399,7 +402,19 @@ export class OpenBaoSecretStore implements SecretStore {
         message: 'Unexpected response returned by OpenBao lookup-self endpoint',
       });
     }
-    return body.data.policies.filter((p): p is string => typeof p === 'string');
+    const policies = body.data.policies.filter((p): p is string => typeof p === 'string');
+    if (policies.includes('root')) return policies;
+    if (policies.length === 0 || (this.expectedPolicy && (
+      !policies.includes(this.expectedPolicy) ||
+      policies.some((policy) => policy !== 'default' && policy !== this.expectedPolicy)
+    ))) {
+      throw new AppError({
+        code: 'SECURE_SECRETS_REQUIRED',
+        statusCode: 503,
+        message: 'OpenBao runtime policies do not match the service role',
+      });
+    }
+    return policies;
   }
 
   private async resolveToken(forceRefresh = false): Promise<string> {
@@ -516,6 +531,7 @@ export class OpenBaoSecretStore implements SecretStore {
       const response = await fetchImpl(url, {
         method: init.method,
         headers: init.headers,
+        redirect: 'error',
         body: init.body,
         signal: AbortSignal.timeout(this.timeoutMs),
       });

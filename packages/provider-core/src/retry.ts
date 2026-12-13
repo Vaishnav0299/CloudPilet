@@ -34,9 +34,7 @@ export async function withRateLimitRetry<T>(
 
       const backoff = Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1));
       const jitter = jitterRatio > 0 ? Math.floor(Math.random() * backoff * jitterRatio) : 0;
-      const delayMs = error.retryAfterMs
-        ? Math.min(maxDelayMs, error.retryAfterMs)
-        : Math.min(maxDelayMs, backoff + jitter);
+      const delayMs = Math.max(error.retryAfterMs ?? 0, Math.min(maxDelayMs, backoff + jitter));
       await sleep(delayMs);
     }
   }

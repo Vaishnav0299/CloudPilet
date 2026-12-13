@@ -6,6 +6,7 @@ import type {
   CloudResourceStatus,
   ErrorCode,
   ErrorPayload,
+  InventoryGroup,
   OnboardCloudAccountInput,
   PaginatedResponse,
   ProviderDescriptorDto,
@@ -124,8 +125,21 @@ export const api = {
     });
   },
 
-  listCloudAccounts(workspaceId: string): Promise<PaginatedResponse<CloudAccountDto>> {
-    return apiRequest(`/api/workspaces/${workspaceId}/cloud-accounts?limit=50`);
+  async listCloudAccounts(workspaceId: string): Promise<PaginatedResponse<CloudAccountDto>> {
+    const items: CloudAccountDto[] = [];
+    const query = new URLSearchParams({ limit: '100' });
+    for (;;) {
+      const page = await apiRequest<PaginatedResponse<CloudAccountDto>>(
+        `/api/workspaces/${workspaceId}/cloud-accounts?${query}`,
+      );
+      items.push(...page.items);
+      if (!page.nextCursor) return { items, totalCount: items.length, nextCursor: null };
+      query.set('cursor', page.nextCursor);
+    }
+  },
+
+  inventorySummary(workspaceId: string): Promise<{ items: InventoryGroup[] }> {
+    return apiRequest(`/api/workspaces/${workspaceId}/inventory-summary`);
   },
 
   onboardCloudAccount(
@@ -186,6 +200,9 @@ export const api = {
       providerResourceType?: string;
       status?: CloudResourceStatus;
       search?: string;
+      region?: string;
+      tag?: string;
+      sort?: string;
       cursor?: string;
       limit?: number;
       includeDeleted?: boolean;
@@ -199,6 +216,9 @@ export const api = {
     if (params.providerResourceType) query.set('providerResourceType', params.providerResourceType);
     if (params.status) query.set('status', params.status);
     if (params.search) query.set('search', params.search);
+    if (params.region) query.set('region', params.region);
+    if (params.tag) query.set('tag', params.tag);
+    if (params.sort) query.set('sort', params.sort);
     if (params.cursor) query.set('cursor', params.cursor);
     if (params.includeDeleted) query.set('includeDeleted', 'true');
     return apiRequest(`/api/workspaces/${workspaceId}/resources?${query.toString()}`);

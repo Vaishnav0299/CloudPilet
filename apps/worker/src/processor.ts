@@ -5,6 +5,7 @@ import {
   cloudAccounts,
   cloudResources,
   eq,
+  gt,
   inArray,
   ne,
   syncRuns,
@@ -18,7 +19,7 @@ import {
   type NormalizedCloudResource,
   type ScopeDiscoveryOutcome,
 } from '@cloudpilot/provider-core';
-import type { SecretStore } from '@cloudpilot/secrets';
+import { assertAccountSecretRef, type SecretStore } from '@cloudpilot/secrets';
 import {
   cloudSyncJobPayloadSchema,
   redactString,
@@ -38,9 +39,9 @@ export interface WorkerDeps {
   secretStore: SecretStore;
   registry: ProviderRegistry;
   maxPages?: number;
+  redelivered?: boolean;
+  retriesRemaining?: boolean;
 }
-
-const ACTIVE_LOCK_WINDOW_MS = 10 * 60_000;
 
 function mapFailureToAccountStatus(err: unknown): {
   status: CloudAccountStatus;
@@ -76,9 +77,7 @@ function mapFailureToAccountStatus(err: unknown): {
   return {
     status: 'error',
     errorCode: 'SYNC_FAILED',
-    errorMessage: redactString(
-      err instanceof Error ? err.message : 'Unexpected synchronization failure',
-    ),
+    errorMessage: 'Synchronization failed while accessing a dependency',
     retryable: false,
   };
 }
@@ -127,7 +126,7 @@ function mergeScopeSummaries(
       lastSyncedAt: prev?.lastSyncedAt ?? null,
       errorCode: outcome.errorCode ?? null,
       errorMessage: outcome.errorMessage ? redactString(outcome.errorMessage) : null,
-      stale: isFailure || Boolean(prev?.lastSyncedAt && outcome.status !== 'unsupported'),
+      stale: isFailure || Boolean(prev?.lastSyncedAt) || preservedCount > 0,
     };
   });
 }
@@ -150,113 +149,72 @@ export async function processSyncJob(
   const payload = parsed.data;
   const maxPages = deps.maxPages ?? 100;
 
-  const [accountRows, runRows] = await Promise.all([
-    deps.db
-      .select()
-      .from(cloudAccounts)
-      .where(
-        and(
-          eq(cloudAccounts.id, payload.cloudAccountId),
-          eq(cloudAccounts.workspaceId, payload.workspaceId),
-        ),
-      )
-      .limit(1),
-    deps.db.select().from(syncRuns).where(eq(syncRuns.id, payload.syncRunId)).limit(1),
-  ]);
-
-  const account = accountRows[0];
-  const syncRun = runRows[0];
-
-  if (!account) {
-    if (syncRun && syncRun.status !== 'failed') {
-      await deps.db
-        .update(syncRuns)
-        .set({
-          status: 'failed',
-          errorCode: 'ACCOUNT_NOT_FOUND',
-          errorMessage: 'Cloud account no longer exists in workspace',
-          finishedAt: new Date(),
-        })
-        .where(eq(syncRuns.id, payload.syncRunId));
-    }
-    throw new UnrecoverableError('Cloud account not found');
-  }
-
-  if (syncRun && syncRun.status === 'failed') {
-    throw new UnrecoverableError('Sync run was already superseded or cancelled');
-  }
-
-  if (
-    payload.credentialVersion !== undefined &&
-    payload.credentialVersion !== account.credentialVersion
-  ) {
-    await deps.db
-      .update(syncRuns)
-      .set({
-        status: 'failed',
-        errorCode: 'SUPERSEDED_BY_ROTATION',
-        errorMessage: 'Sync job superseded by credential rotation or reconnect',
-        finishedAt: new Date(),
-      })
-      .where(eq(syncRuns.id, payload.syncRunId));
-    throw new UnrecoverableError('Sync job superseded by credential rotation');
-  }
-
   const startedAt = new Date();
-  const staleLockCutoff = new Date(startedAt.getTime() - ACTIVE_LOCK_WINDOW_MS);
+  const accountFilter = and(
+    eq(cloudAccounts.id, payload.cloudAccountId),
+    eq(cloudAccounts.workspaceId, payload.workspaceId),
+  );
+  const runFilter = and(
+    eq(syncRuns.id, payload.syncRunId),
+    eq(syncRuns.workspaceId, payload.workspaceId),
+    eq(syncRuns.cloudAccountId, payload.cloudAccountId),
+  );
 
-  const claimOutcome = await deps.db.transaction(async (tx) => {
-    const activeOtherRuns = await tx
-      .select({ id: syncRuns.id, startedAt: syncRuns.startedAt })
-      .from(syncRuns)
-      .where(
-        and(
-          eq(syncRuns.cloudAccountId, account.id),
-          eq(syncRuns.status, 'running'),
-          ne(syncRuns.id, payload.syncRunId),
-        ),
-      )
-      .limit(1);
-
-    const active = activeOtherRuns[0];
-    if (active && (!active.startedAt || active.startedAt > staleLockCutoff)) {
-      await tx
-        .update(syncRuns)
-        .set({
-          status: 'failed',
-          errorCode: 'CONCURRENT_SYNC_ACTIVE',
-          errorMessage: 'Skipped because another synchronization is actively running for this account',
-          finishedAt: startedAt,
-        })
-        .where(eq(syncRuns.id, payload.syncRunId));
-      return 'conflict' as const;
+  const account = await deps.db.transaction(async (tx) => {
+    // All claims, rotations and commits take the account lock first.
+    const [current] = await tx.select().from(cloudAccounts).where(accountFilter).for('update');
+    const [run] = await tx.select().from(syncRuns).where(runFilter);
+    if (!current || !run) throw new UnrecoverableError('Sync run does not belong to this account');
+    if (run.status === 'succeeded') return null;
+    if (run.status === 'failed') throw new UnrecoverableError('Sync run already cancelled or failed');
+    if (payload.credentialVersion !== undefined && run.credentialVersion !== payload.credentialVersion) {
+      throw new UnrecoverableError('Sync run credential version does not match payload');
+    }
+    if (run.status === 'running' && !deps.redelivered) {
+      throw new UnrecoverableError('Sync run already active');
     }
 
-    await tx
-      .update(syncRuns)
-      .set({ status: 'running', startedAt })
-      .where(eq(syncRuns.id, payload.syncRunId));
+    const fail = async (errorCode: string, errorMessage: string) => {
+      await tx.update(syncRuns).set({ status: 'failed', errorCode, errorMessage, finishedAt: startedAt })
+        .where(runFilter);
+      return errorMessage;
+    };
+    if (run.credentialVersion !== current.credentialVersion) {
+      return fail('SUPERSEDED_BY_ROTATION', 'Sync job superseded by credential rotation');
+    }
+    const [active] = await tx.select({ id: syncRuns.id }).from(syncRuns).where(and(
+      eq(syncRuns.cloudAccountId, current.id),
+      eq(syncRuns.status, 'running'),
+      ne(syncRuns.id, run.id),
+    )).limit(1);
+    if (active) return fail('CONCURRENT_SYNC_ACTIVE', 'Concurrent sync already active for account');
+    const [newer] = await tx.select({ id: syncRuns.id }).from(syncRuns).where(and(
+      eq(syncRuns.cloudAccountId, current.id),
+      gt(syncRuns.createdAt, run.createdAt),
+      eq(syncRuns.status, 'succeeded'),
+    )).limit(1);
+    if (newer) return fail('SUPERSEDED', 'A newer synchronization has already completed');
 
-    await tx
-      .update(cloudAccounts)
-      .set({ status: 'syncing', updatedAt: startedAt })
-      .where(
-        and(
-          eq(cloudAccounts.id, account.id),
-          eq(cloudAccounts.credentialVersion, account.credentialVersion),
-        ),
-      );
-
-    return 'claimed' as const;
+    await tx.update(syncRuns).set({ status: 'running', startedAt }).where(runFilter);
+    await tx.update(cloudAccounts).set({ status: 'syncing', updatedAt: startedAt }).where(accountFilter);
+    return current;
   });
 
-  if (claimOutcome === 'conflict') {
-    throw new UnrecoverableError('Concurrent sync already active for account');
-  }
+  if (typeof account === 'string') throw new UnrecoverableError(account);
+  if (!account) return { discovered: 0, created: 0, updated: 0, unchanged: 0, markedDeleted: 0 };
 
+  const ownsClaim = and(runFilter, eq(syncRuns.status, 'running'), eq(syncRuns.startedAt, startedAt));
   try {
     const adapter = deps.registry.get(account.providerId);
+    assertAccountSecretRef(account);
+    if (adapter.requiresSecureSecretStore && !(await deps.secretStore.getRealProviderReadiness()).ready) {
+      throw new Error('Hardened secret storage is required');
+    }
     const credentials = await deps.secretStore.getSecret(account.secretRef);
+    if (account.providerId === 'cloudflare' &&
+        String(credentials.accountId).trim().toLowerCase() !== account.externalAccountId) {
+      throw new Error('Cloudflare credential does not match account');
+    }
 
     let discovered: NormalizedCloudResource[] = [];
     let scopedOutcomes: ScopeDiscoveryOutcome[] | null = null;
@@ -266,7 +224,7 @@ export async function processSyncJob(
     if (adapter.discoverScopedResources) {
       const scoped = await adapter.discoverScopedResources(credentials, {});
       scopedOutcomes = scoped.scopes;
-      discovered = scoped.scopes.flatMap((s) => s.resources);
+      discovered = scoped.scopes.filter((s) => s.status === 'authorized').flatMap((s) => s.resources);
       if (scoped.capabilities) {
         updatedCapabilities = scoped.capabilities;
       }
@@ -302,33 +260,16 @@ export async function processSyncJob(
     const finishedAtIso = finishedAt.toISOString();
 
     const summary = await deps.db.transaction(async (tx) => {
-      const latestAccountRows = await tx
-        .select()
-        .from(cloudAccounts)
-        .where(eq(cloudAccounts.id, account.id))
-        .limit(1);
-      const latestAccount = latestAccountRows[0];
-
-      if (!latestAccount) {
-        throw new UnrecoverableError('Cloud account was disconnected during sync');
-      }
-      if (latestAccount.credentialVersion !== account.credentialVersion) {
-        await tx
-          .update(syncRuns)
-          .set({
-            status: 'failed',
-            errorCode: 'SUPERSEDED_BY_ROTATION',
-            errorMessage: 'Sync result discarded because credentials were rotated mid-sync',
-            finishedAt,
-          })
-          .where(eq(syncRuns.id, payload.syncRunId));
-        throw new UnrecoverableError('Credentials rotated mid-sync; discarding stale result');
+      const [latest] = await tx.select().from(cloudAccounts).where(accountFilter).for('update');
+      const [claim] = await tx.select({ id: syncRuns.id }).from(syncRuns).where(ownsClaim);
+      if (!claim || latest?.credentialVersion !== account.credentialVersion) {
+        throw new UnrecoverableError('Sync was superseded before commit');
       }
 
       const existing = await tx
         .select()
         .from(cloudResources)
-        .where(eq(cloudResources.cloudAccountId, account.id));
+        .where(and(eq(cloudResources.cloudAccountId, account.id), eq(cloudResources.workspaceId, account.workspaceId)));
 
       const completedScopes = scopedOutcomes
         ? new Set(
@@ -356,27 +297,31 @@ export async function processSyncJob(
       );
 
       if (reconciliation.toCreate.length > 0) {
-        await tx.insert(cloudResources).values(
-          reconciliation.toCreate.map((item) => ({
-            id: randomUUID(),
-            workspaceId: account.workspaceId,
-            cloudAccountId: account.id,
-            providerId: account.providerId,
-            externalId: item.externalId,
-            kind: item.kind,
-            providerResourceType: item.providerResourceType ?? null,
-            parentExternalId: item.parentExternalId ?? null,
-            scopeKey: item.scopeKey ?? null,
-            name: item.name,
-            region: item.region,
-            status: item.status,
-            tags: item.tags,
-            metadata: sanitizeMetadata(item.metadata),
-            firstSeenAt: finishedAt,
-            lastSeenAt: finishedAt,
-            updatedAt: finishedAt,
-          })),
-        );
+        // Bound parameters stay under PostgreSQL's per-statement limit on large DNS inventories.
+        for (let offset = 0; offset < reconciliation.toCreate.length; offset += 1000) {
+          const batch = reconciliation.toCreate.slice(offset, offset + 1000);
+          await tx.insert(cloudResources).values(
+            batch.map((item) => ({
+              id: randomUUID(),
+              workspaceId: account.workspaceId,
+              cloudAccountId: account.id,
+              providerId: account.providerId,
+              externalId: item.externalId,
+              kind: item.kind,
+              providerResourceType: item.providerResourceType ?? null,
+              parentExternalId: item.parentExternalId ?? null,
+              scopeKey: item.scopeKey ?? null,
+              name: item.name,
+              region: item.region,
+              status: item.status,
+              tags: item.tags,
+              metadata: sanitizeMetadata(item.metadata),
+              firstSeenAt: finishedAt,
+              lastSeenAt: finishedAt,
+              updatedAt: finishedAt,
+            })),
+          );
+        }
       }
 
       for (const item of reconciliation.toUpdate) {
@@ -414,14 +359,14 @@ export async function processSyncJob(
         })
         .map((row) => row.id);
 
-      if (unchangedIds.length > 0) {
+      for (let i = 0; i < unchangedIds.length; i += 5000) {
         await tx
           .update(cloudResources)
           .set({ lastSeenAt: finishedAt })
-          .where(inArray(cloudResources.id, unchangedIds));
+          .where(inArray(cloudResources.id, unchangedIds.slice(i, i + 5000)));
       }
 
-      if (reconciliation.toMarkDeletedIds.length > 0) {
+      for (let i = 0; i < reconciliation.toMarkDeletedIds.length; i += 5000) {
         await tx
           .update(cloudResources)
           .set({
@@ -429,7 +374,7 @@ export async function processSyncJob(
             deletedAt: finishedAt,
             updatedAt: finishedAt,
           })
-          .where(inArray(cloudResources.id, reconciliation.toMarkDeletedIds));
+          .where(inArray(cloudResources.id, reconciliation.toMarkDeletedIds.slice(i, i + 5000)));
       }
 
       const mergedScopes = scopedOutcomes
@@ -469,7 +414,7 @@ export async function processSyncJob(
           capabilities: updatedCapabilities,
           metadata: updatedAccountMetadata,
           scopeStatuses: mergedScopes,
-          lastSyncedAt: finishedAt,
+          lastSyncedAt: nextSyncStatus === 'succeeded' ? finishedAt : account.lastSyncedAt,
           lastSyncStatus: nextSyncStatus,
           lastErrorCode: nextErrorCode,
           lastErrorMessage: nextErrorMessage,
@@ -503,6 +448,7 @@ export async function processSyncJob(
         actorUserId: null,
         actorRole: 'worker',
         action:
+          nextSyncStatus === 'failed' ? 'cloud_account.sync_failed' :
           nextErrorCode === 'PARTIAL_SYNC'
             ? 'cloud_account.sync_partial'
             : 'cloud_account.sync_succeeded',
@@ -530,7 +476,13 @@ export async function processSyncJob(
     const finishedAt = new Date();
 
     await deps.db.transaction(async (tx) => {
-      // Guard against stale failed job overwriting newly rotated credentials.
+      const [latest] = await tx.select().from(cloudAccounts).where(accountFilter).for('update');
+      const [claim] = await tx.select({ id: syncRuns.id }).from(syncRuns).where(ownsClaim);
+      if (!claim || latest?.credentialVersion !== account.credentialVersion) return;
+      if (mapped.retryable && deps.retriesRemaining) {
+        await tx.update(syncRuns).set({ status: 'queued', startedAt: null }).where(ownsClaim);
+        return;
+      }
       await tx
         .update(cloudAccounts)
         .set({

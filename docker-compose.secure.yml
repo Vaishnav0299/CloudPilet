@@ -14,8 +14,9 @@ services:
       - "127.0.0.1:${OPENBAO_SECURE_PORT:-8202}:8200"
     volumes:
       - ./infra/openbao/config:/openbao/custom-config:ro
-      - ./infra/openbao/certs:/openbao/certs:ro
-      - ./infra/openbao/policies:/openbao/policies:ro
+      - ./infra/openbao/certs/server.crt:/openbao/certs/server.crt:ro
+      - ./infra/openbao/certs/server.key:/openbao/certs/server.key:ro
+      - ./infra/openbao/certs/ca.crt:/openbao/certs/ca.crt:ro
       - cloudpilot_openbao_secure_data:/openbao/file
     healthcheck:
       test:

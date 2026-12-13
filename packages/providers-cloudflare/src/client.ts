@@ -3,6 +3,10 @@ import { redactString } from '@cloudpilot/shared';
 import type { z } from 'zod';
 import {
   cloudflareAccountResultSchema,
+  cloudflareD1Schema,
+  cloudflareNamespaceSchema,
+  cloudflareTunnelSchema,
+  cloudflareQueueSchema,
   cloudflareDnsRecordSchema,
   cloudflarePagesProjectSchema,
   cloudflareR2BucketsResultSchema,
@@ -21,6 +25,15 @@ import {
 export const CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4';
 const MAX_PAGINATION_PAGES = 500;
 const DEFAULT_PAGES_PER_PAGE = 10;
+
+interface PageInfo {
+  page?: number;
+  per_page?: number;
+  total_pages?: number;
+  total_count?: number;
+  count?: number;
+  cursor?: string;
+}
 
 export type CloudflareHttpTransport = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -67,11 +80,11 @@ export function parseRetryAfterMs(headerValue: string | null): number | undefine
   const trimmed = headerValue.trim();
   const seconds = Number(trimmed);
   if (Number.isFinite(seconds) && seconds >= 0) {
-    return Math.min(60_000, Math.round(seconds * 1000));
+    return Math.min(300_000, Math.round(seconds * 1000));
   }
   const timestamp = Date.parse(trimmed);
   if (!Number.isNaN(timestamp)) {
-    return Math.min(60_000, Math.max(0, timestamp - Date.now()));
+    return Math.min(300_000, Math.max(0, timestamp - Date.now()));
   }
   return undefined;
 }
@@ -94,6 +107,7 @@ export function isCloudflareUnsupportedServiceError(
 }
 
 export class CloudflareApiClient {
+  private nextRequestAt = 0;
   private readonly apiToken: string;
   private readonly timeoutMs: number;
   private readonly maxAttempts: number;
@@ -170,7 +184,7 @@ export class CloudflareApiClient {
       unsupported: isCloudflareUnsupportedServiceError(status, errors),
     };
 
-    if (status === 401 || primaryCode === 10000) {
+    if (status === 401 || (primaryCode === 10000 && status !== 403)) {
       return this.makeError({
         code: 'AUTH_FAILED',
         message: 'Cloudflare API token is invalid or expired',
@@ -231,13 +245,7 @@ export class CloudflareApiClient {
     query?: Record<string, string | number | undefined>,
   ): Promise<{
     result: z.infer<TSchema>;
-    resultInfo?: {
-      page?: number;
-      per_page?: number;
-      total_pages?: number;
-      total_count?: number;
-      cursor?: string;
-    };
+    resultInfo?: PageInfo;
   }> {
     const url = this.buildSafeUrl(path, query);
     const envelopeSchema = createCloudflareEnvelopeSchema(resultSchema);
@@ -245,6 +253,12 @@ export class CloudflareApiClient {
     return this.semaphore.run(() =>
       withRateLimitRetry(
         async () => {
+          if (this.transport === fetch) {
+            const now = Date.now();
+            const startAt = Math.max(this.nextRequestAt, now);
+            this.nextRequestAt = startAt + 260;
+            if (startAt > now) await new Promise((resolve) => setTimeout(resolve, startAt - now));
+          }
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -252,6 +266,7 @@ export class CloudflareApiClient {
           try {
             response = await this.transport(url, {
               method: 'GET',
+              redirect: 'error',
               headers: {
                 Authorization: `Bearer ${this.apiToken}`,
                 Accept: 'application/json',
@@ -259,6 +274,7 @@ export class CloudflareApiClient {
               signal: controller.signal,
             });
           } catch (err) {
+            clearTimeout(timer);
             const isAbort =
               err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError');
             const safeMsg = this.redact(err instanceof Error ? err.message : 'Network error');
@@ -270,17 +286,21 @@ export class CloudflareApiClient {
                 : `Unable to reach Cloudflare API: ${safeMsg}`,
               retryable: true,
             });
-          } finally {
-            clearTimeout(timer);
           }
 
           const retryAfterMs = parseRetryAfterMs(response.headers.get('Retry-After'));
 
           let rawJson: unknown;
           try {
-            rawJson = (await response.json()) as unknown;
+            const body = await response.text();
+            rawJson = JSON.parse(body, (_key, value) =>
+              typeof value === 'string' ? value.replaceAll(this.apiToken, '[REDACTED]') : value,
+            );
           } catch {
-            if (response.status === 429 || response.status >= 500) {
+            if (controller.signal.aborted) {
+              throw this.makeError({ code: 'UNAVAILABLE', message: 'Cloudflare response timed out' });
+            }
+            if (!response.ok) {
               throw this.mapError(response.status, [], retryAfterMs);
             }
             throw this.makeError({
@@ -288,6 +308,8 @@ export class CloudflareApiClient {
               message: `Malformed non-JSON response returned by Cloudflare API (HTTP ${response.status})`,
               retryable: false,
             });
+          } finally {
+            clearTimeout(timer);
           }
 
           const parsedEnvelope = envelopeSchema.safeParse(rawJson);
@@ -347,6 +369,9 @@ export class CloudflareApiClient {
         message: `Cloudflare API token status is '${result.status}'`,
       });
     }
+    if (result.not_before && Date.parse(result.not_before) > Date.now()) {
+      throw this.makeError({ code: 'AUTH_FAILED', message: 'Cloudflare token is not yet valid' });
+    }
     if (result.expires_on) {
       const expiresMs = Date.parse(result.expires_on);
       if (!Number.isNaN(expiresMs) && expiresMs <= Date.now()) {
@@ -361,48 +386,85 @@ export class CloudflareApiClient {
 
   async getAccount(accountId: string) {
     const { result } = await this.request(`/accounts/${accountId}`, cloudflareAccountResultSchema);
+    if (result.id.toLowerCase() !== accountId.toLowerCase()) {
+      throw this.makeError({ code: 'PERMISSION_DENIED', message: 'Cloudflare returned a different account' });
+    }
     return result;
   }
 
+  private incompletePage(): never {
+    throw this.makeError({
+      code: 'UNAVAILABLE', message: 'Incomplete Cloudflare pagination', retryable: false,
+    });
+  }
+
+  private async collectPages<T>(
+    load: (page: number) => Promise<{ result: T[]; resultInfo?: PageInfo }>,
+    pageSize: number,
+    identity: (item: T) => string,
+  ): Promise<T[]> {
+    const items: T[] = [];
+    const seen = new Set<string>();
+    let expected: number | undefined;
+    let pages: number | undefined;
+    for (let page = 1; page <= MAX_PAGINATION_PAGES; page++) {
+      const { result, resultInfo: info } = await load(page);
+      expected ??= info?.total_count;
+      pages ??= info?.total_pages;
+      if ((info?.page !== undefined && info.page !== page) ||
+          (info?.count !== undefined && info.count !== result.length) ||
+          (info?.total_count !== undefined && info.total_count !== expected) ||
+          (info?.total_pages !== undefined && info.total_pages !== pages)) this.incompletePage();
+
+      for (const item of result) {
+        const id = identity(item);
+        if (seen.has(id)) this.incompletePage();
+        seen.add(id);
+        items.push(item);
+      }
+      if (pages !== undefined && page >= pages) {
+        if ((!result.length && page > 1) || (pages === 0 && result.length)) this.incompletePage();
+        if (expected !== undefined && items.length !== expected) this.incompletePage();
+        return items;
+      }
+      if (pages === undefined) {
+        if (expected !== undefined && items.length === expected) return items;
+        if (expected === undefined && result.length < (info?.per_page ?? pageSize)) return items;
+      }
+      if (!result.length || (expected !== undefined && items.length >= expected)) this.incompletePage();
+    }
+    return this.incompletePage();
+  }
+
   async listZonesPage(accountId: string, page = 1, perPage = 50) {
-    return this.request('/zones', cloudflareZoneSchema.array(), {
+    const response = await this.request('/zones', cloudflareZoneSchema.array(), {
       'account.id': accountId,
       page,
       per_page: Math.min(50, Math.max(1, perPage)),
     });
+    if (response.result.some((z) => z.account && z.account.id.toLowerCase() !== accountId)) {
+      throw this.makeError({ code: 'PERMISSION_DENIED', message: 'Zone belongs to another account' });
+    }
+    return response;
   }
 
   async listAllZones(accountId: string): Promise<CloudflareZone[]> {
-    const collected: CloudflareZone[] = [];
-    for (let page = 1; page <= MAX_PAGINATION_PAGES; page += 1) {
-      const { result, resultInfo } = await this.listZonesPage(accountId, page, 50);
-      collected.push(...result);
-      const totalPages = resultInfo?.total_pages ?? 1;
-      if (page >= totalPages || result.length === 0) {
-        break;
-      }
-    }
-    return collected;
+    return this.collectPages((page) => this.listZonesPage(accountId, page), 50, (zone) => zone.id);
   }
 
   async listDnsRecordsPage(zoneId: string, page = 1, perPage = 100) {
-    return this.request(`/zones/${zoneId}/dns_records`, cloudflareDnsRecordSchema.array(), {
+    const response = await this.request(`/zones/${zoneId}/dns_records`, cloudflareDnsRecordSchema.array(), {
       page,
       per_page: Math.min(100, Math.max(1, perPage)),
     });
+    if (response.result.some((r) => r.zone_id && r.zone_id !== zoneId)) {
+      throw this.makeError({ code: 'PERMISSION_DENIED', message: 'DNS record belongs to another zone' });
+    }
+    return response;
   }
 
   async listAllDnsRecordsForZone(zoneId: string): Promise<CloudflareDnsRecord[]> {
-    const collected: CloudflareDnsRecord[] = [];
-    for (let page = 1; page <= MAX_PAGINATION_PAGES; page += 1) {
-      const { result, resultInfo } = await this.listDnsRecordsPage(zoneId, page, 100);
-      collected.push(...result);
-      const totalPages = resultInfo?.total_pages ?? 1;
-      if (page >= totalPages || result.length === 0) {
-        break;
-      }
-    }
-    return collected;
+    return this.collectPages((page) => this.listDnsRecordsPage(zoneId, page), 100, (record) => record.id);
   }
 
   async listWorkersScripts(accountId: string): Promise<CloudflareWorkerScript[]> {
@@ -426,24 +488,11 @@ export class CloudflareApiClient {
   }
 
   async listAllPagesProjects(accountId: string): Promise<CloudflarePagesProject[]> {
-    const collected: CloudflarePagesProject[] = [];
-    for (let page = 1; page <= MAX_PAGINATION_PAGES; page += 1) {
-      const { result, resultInfo } = await this.listPagesProjectsPage(
-        accountId,
-        page,
-        DEFAULT_PAGES_PER_PAGE,
-      );
-      collected.push(...result);
-      const totalPages = resultInfo?.total_pages;
-      if (
-        (totalPages !== undefined && page >= totalPages) ||
-        (totalPages === undefined && result.length < DEFAULT_PAGES_PER_PAGE) ||
-        result.length === 0
-      ) {
-        break;
-      }
-    }
-    return collected;
+    return this.collectPages(
+      (page) => this.listPagesProjectsPage(accountId, page),
+      DEFAULT_PAGES_PER_PAGE,
+      (project) => project.id ?? project.name,
+    );
   }
 
   async listR2BucketsPage(accountId: string, cursor?: string, perPage = 50) {
@@ -456,19 +505,59 @@ export class CloudflareApiClient {
   async listAllR2Buckets(accountId: string): Promise<CloudflareR2Bucket[]> {
     const collected: CloudflareR2Bucket[] = [];
     const seenCursors = new Set<string>();
+    const names = new Set<string>();
+    let total: number | undefined;
     let cursor: string | undefined;
 
     for (let page = 1; page <= MAX_PAGINATION_PAGES; page += 1) {
       const { result, resultInfo } = await this.listR2BucketsPage(accountId, cursor, 50);
-      collected.push(...result.buckets);
-      const nextCursor = resultInfo?.cursor?.trim();
-      if (!nextCursor || seenCursors.has(nextCursor) || result.buckets.length === 0) {
-        break;
+      total ??= resultInfo?.total_count;
+      if (resultInfo?.total_count !== undefined && resultInfo.total_count !== total) this.incompletePage();
+      for (const bucket of result.buckets) {
+        if (names.has(bucket.name)) this.incompletePage();
+        names.add(bucket.name);
+        collected.push(bucket);
       }
+      const nextCursor = resultInfo?.cursor?.trim();
+      if (!nextCursor) {
+        if (total !== undefined && collected.length !== total) this.incompletePage();
+        return collected;
+      }
+      if (seenCursors.has(nextCursor) || !result.buckets.length) this.incompletePage();
       seenCursors.add(nextCursor);
       cursor = nextCursor;
     }
+    return this.incompletePage();
+  }
 
-    return collected;
+  private listAccountItems<T extends z.ZodTypeAny>(
+    path: string, schema: T, identity: (item: z.output<T>) => string, probe: boolean,
+    filters: Record<string, string> = {},
+  ): Promise<z.output<T>[]> {
+    const perPage = probe ? 1 : 20;
+    const load = (page: number) => this.request(path, schema.array(), { ...filters, page, per_page: perPage });
+    return probe ? load(1).then((response) => response.result) : this.collectPages(load, perPage, identity);
+  }
+
+  listDatabases(accountId: string, probe = false) {
+    return this.listAccountItems(`/accounts/${accountId}/d1/database`, cloudflareD1Schema, (d) => d.uuid, probe);
+  }
+
+  listNamespaces(accountId: string, probe = false) {
+    return this.listAccountItems(`/accounts/${accountId}/storage/kv/namespaces`, cloudflareNamespaceSchema, (ns) => ns.id, probe);
+  }
+
+  async listTunnels(accountId: string, probe = false) {
+    const tunnels = await this.listAccountItems(
+      `/accounts/${accountId}/cfd_tunnel`, cloudflareTunnelSchema, (t) => t.id, probe, { is_deleted: 'false' },
+    );
+    if (tunnels.some((t) => t.account_tag && t.account_tag !== accountId)) {
+      throw this.makeError({ code: 'PERMISSION_DENIED', message: 'Tunnel belongs to another account' });
+    }
+    return tunnels.filter((t) => !t.deleted_at);
+  }
+
+  listQueues(accountId: string, probe = false) {
+    return this.listAccountItems(`/accounts/${accountId}/queues`, cloudflareQueueSchema, (q) => q.queue_id, probe);
   }
 }

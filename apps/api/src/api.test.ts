@@ -1,4 +1,4 @@
-import { cloudAccounts, cloudResources, syncRuns, workspaces, type Database } from '@cloudpilot/db';
+import { cloudAccounts, cloudResources, syncRuns, type Database } from '@cloudpilot/db';
 import { createTestDatabase } from '@cloudpilot/db/testing';
 import { ProviderRegistry } from '@cloudpilot/provider-core';
 import { CloudflareProviderAdapter } from '@cloudpilot/providers-cloudflare';
@@ -508,7 +508,16 @@ describe('CloudPilot API integration', () => {
       expect(onboardJson.account.credentialVersion).toBe(1);
       expect(onboardJson.account.scopeStatuses.length).toBeGreaterThan(0);
 
-      // Seed resources from two providers to verify API provider/type filtering
+      // A probe does not represent the full inventory, even after credential rotation.
+      const lastDiscovery = new Date().toISOString();
+      const [connected] = await cfDbSetup.db.select().from(cloudAccounts);
+      await cfDbSetup.db.update(cloudAccounts).set({
+        scopeStatuses: connected!.scopeStatuses.map((scope) => scope.scopeKey === 'zones'
+          ? { ...scope, resourceCount: 1, lastSyncedAt: lastDiscovery, stale: true }
+          : scope),
+      });
+
+      // Seed two resource types to verify API provider/type filtering
       await cfDbSetup.db.insert(cloudResources).values([
         {
           id: 'res_cf_zone',
@@ -538,8 +547,8 @@ describe('CloudPilot API integration', () => {
           name: 'www.example.org (A)',
           region: 'global',
           status: 'active',
-          tags: {},
-          metadata: {},
+          tags: { tier: 'prod' },
+          metadata: { zoneName: 'example.org', contentPreview: 'sensitive-old-value' },
         },
       ]);
 
@@ -554,12 +563,28 @@ describe('CloudPilot API integration', () => {
       expect(filteredBody.items).toHaveLength(1);
       expect(filteredBody.items[0]?.parentExternalId).toBe(`cf:${cfAccountId}:zone:z1`);
 
-      // Validate live account endpoint
+      const base = `http://127.0.0.1:3001/api/workspaces/${workspace.id}`;
+      const summary = await cfApp.request(`${base}/inventory-summary`, { headers: { Cookie: cookie } });
+      expect(summary.status).toBe(200);
+      expect(await summary.json()).toMatchObject({ items: [{ count: 1 }, { count: 1 }] });
+      const byTag = await cfApp.request(
+        `${base}/resources?search=Production&region=global&tag=tier%3Dprod&sort=name&limit=1`,
+        { headers: { Cookie: cookie } },
+      );
+      const result = await byTag.json();
+      expect(result).toMatchObject({ totalCount: 1, items: [{ id: 'res_cf_dns',
+        consoleUrl: `https://dash.cloudflare.com/${cfAccountId}/example.org/dns/records` }] });
+      expect(JSON.stringify(result)).not.toContain('sensitive-old-value');
+
+      // Validate the account through the mocked transport
       const validateRes = await cfApp.request(
         `http://127.0.0.1:3001/api/workspaces/${workspace.id}/cloud-accounts/${onboardJson.account.id}/validate`,
         { method: 'POST', headers: { Cookie: cookie } },
       );
       expect(validateRes.status).toBe(200);
+      const previousDiscovery = { scopeKey: 'zones', resourceCount: 1, lastSyncedAt: lastDiscovery, stale: true };
+      expect((await cfDbSetup.db.select().from(cloudAccounts))[0]?.scopeStatuses)
+        .toContainEqual(expect.objectContaining(previousDiscovery));
 
       // Rotate token cleanly -> credentialVersion becomes 2 and previous queued sync is superseded
       const reconnectRes = await cfApp.request(
@@ -584,6 +609,13 @@ describe('CloudPilot API integration', () => {
       const runs = await cfDbSetup.db.select().from(syncRuns);
       expect(runs.some((r) => r.errorCode === 'SUPERSEDED_BY_ROTATION')).toBe(true);
 
+      const persisted = await cfDbSetup.db.select().from(cloudAccounts);
+      expect(persisted[0]?.scopeStatuses).toContainEqual(expect.objectContaining(previousDiscovery));
+      const visible = JSON.stringify([persisted, cfQueue.jobs, reconnectJson, onboardJson]);
+      expect(visible).not.toContain(tokenV1);
+      expect(visible).not.toContain(tokenV2);
+      await expect(hardenedStore.getSecret(persisted[0]!.secretRef)).resolves.toMatchObject({ apiToken: tokenV2 });
+
       // Cross-workspace outsider cannot inspect or reconnect Cloudflare account
       const blockedCrossTenant = await cfApp.request(
         `http://127.0.0.1:3001/api/workspaces/${workspace.id}/resources?providerId=cloudflare`,
@@ -591,13 +623,21 @@ describe('CloudPilot API integration', () => {
       );
       expect(blockedCrossTenant.status).toBe(403);
 
+      const foreignUpdate = await cfApp.request(`${base}/cloud-accounts/${onboardJson.account.id}/reconnect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: outsiderCookie },
+        body: JSON.stringify({ credentials: { accountId: cfAccountId, tokenType: 'user', apiToken: tokenV1 } }),
+      });
+      expect(foreignUpdate.status).toBe(403);
+
       // Disconnect cleans up account & secret
       const delRes = await cfApp.request(
         `http://127.0.0.1:3001/api/workspaces/${workspace.id}/cloud-accounts/${onboardJson.account.id}`,
         { method: 'DELETE', headers: { Cookie: cookie } },
       );
       expect(delRes.status).toBe(200);
-      expect(workspaces).toBeDefined();
+      await expect(hardenedStore.getSecret(persisted[0]!.secretRef)).rejects.toThrow();
+      expect(await cfDbSetup.db.select().from(cloudResources)).toHaveLength(0);
     } finally {
       await cfDbSetup.close();
     }

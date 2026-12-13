@@ -7,8 +7,11 @@ export const providerIdSchema = z.enum([
   'supabase',
   'aws',
   'digitalocean',
+  'vercel',
   'azure',
   'gcp',
+  'oracle',
+  'hetzner',
 ]);
 
 export type ProviderId = z.infer<typeof providerIdSchema>;
@@ -30,6 +33,14 @@ export const cloudResourceKindSchema = z.enum([
   'network',
   'dns_zone',
   'serverless_function',
+  'application_hosting',
+  'message_queue',
+  'block_storage',
+  'firewall',
+  'container',
+  'kubernetes',
+  'load_balancer',
+  'public_ip',
   'unknown',
 ]);
 
@@ -117,6 +128,16 @@ export interface CloudAccountDto {
   updatedAt: string;
 }
 
+export interface InventoryGroup {
+  cloudAccountId: string;
+  providerId: ProviderId;
+  kind: CloudResourceKind;
+  resourceType: string | null;
+  region: string;
+  status: CloudResourceStatus;
+  count: number;
+}
+
 export interface CloudResourceDto {
   id: string;
   workspaceId: string;
@@ -131,6 +152,10 @@ export interface CloudResourceDto {
   tags: Record<string, string>;
   metadata: Record<string, unknown>;
   providerResourceType?: string | null;
+  providerStatus?: string | null;
+  capabilities?: { inspect: boolean; readOnly: boolean };
+  lastSyncedAt?: string | null;
+  consoleUrl?: string | null;
   parentExternalId?: string | null;
   scopeKey?: string | null;
   firstSeenAt: string;

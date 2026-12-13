@@ -1,47 +1,116 @@
-# CloudPilot Phase 2A & 2B Verification Report
+# CloudPilot Phase 2.0–2.2 verification report
 
-## Scope Covered
+**Ready for review with local verification complete.** The Cloudflare adapter and console were tested with fixtures. No live Cloudflare credentials, provider account or infrastructure were used. The original hardened OpenBao container has a stale bind mount. The secure tests used separate, disposable storage.
 
-- **Phase 2A (Foundation Hardening)**: ESLint + monorepo linting, GitHub Actions CI, persistent Raft + TLS OpenBao deployment (`docker-compose.secure.yml`), AppRole runtime authentication, least-privilege API vs read-only Worker policies, root-token prohibition, Raft snapshot backup/recovery, string/header credential redaction, and strict blocking of real provider onboarding on insecure/dev secret stores.
-- **Phase 2B (Cloudflare Read-Only Provider)**: `@cloudpilot/providers-cloudflare` adapter for read-only discovery across account metadata, Zones, DNS records, Workers scripts, Pages projects, and R2 buckets; additive Drizzle schema migration (`0001_lovely_makkari.sql`); scope-level partial sync reconciliation; credential-rotation and concurrent-run race prevention; configurable periodic worker scheduler; and Cloud Accounts + Resource Inventory UI updates.
+## What changed
 
-## Automated Mock-Based Verification Results
+- Retained pnpm 10.0.0, Node.js, the pnpm workspace and lockfile, Turborepo and Vitest. No dependency version changes or new packages. Development startup now builds workspace dependencies first. CI keeps services on loopback and checks the proxy and API before browser tests.
+- Hardened OpenBao bootstrap and runtime checks. The API and worker enforce distinct policies, validate workspace credential paths and reject insecure storage for Cloudflare. New KV mounts retain one version. The Compose configuration keeps the CA signing key outside the container.
+- Added claim and credential checks to prevent stale writes. The scheduler recovers missed publication and interrupted jobs. Rotation supersedes earlier work. Validation preserves counts, timestamps and stale state until a complete sync updates them.
+- Extended read-only Cloudflare discovery with D1, KV, cloudflared tunnels and queues alongside account identity, zones, DNS, Workers, Pages and R2. A failed service retains prior inventory. A partial run identifies the affected scopes.
+- Extended the existing console with Overview, Infrastructure and Settings, account onboarding and inspection, resource search, filters, sorting, detailed status and supported provider links. Overview uses persisted counts from the entire workspace. On-demand screen loading reduced the main production JavaScript chunk from 539.85 to 436.38 kB.
 
-All checks below executed and passed after final code edits using mocked provider HTTP transports, PGlite / local Docker PostgreSQL (`127.0.0.1:5433`), Redis 7 (`127.0.0.1:6379`), OpenBao 2.1 (`127.0.0.1:8200` dev and `https://127.0.0.1:8202` hardened TLS):
+See [architecture](../ARCHITECTURE.md), [console behavior](../DESIGN.md) and the [implementation checklist](../IMPLEMENTATION_PLAN.md).
 
-| Check / Suite | Scope | Result |
-| --- | --- | --- |
-| ESLint (`eslint . --max-warnings 0`) | Full monorepo TS/TSX/JS/MJS | Passed (0 errors, 0 warnings) |
-| Typechecks (`tsc --noEmit` & `tsc -b --noEmit`) | All 9 workspace packages & apps | Passed |
-| Production Builds (`tsc`, `vite build`) | All 9 workspace packages & apps | Passed |
-| `@cloudpilot/shared` Vitest | RBAC, recursive/Bearer/Vault redaction, strict job payload schema, cursors | 4 / 4 passed |
-| `@cloudpilot/secrets` Vitest | SecretRef safety, InMemory block on real providers, OpenBao KV v2, AppRole TLS, root-token rejection, 403 mapping | 6 / 6 passed |
-| `@cloudpilot/provider-core` Vitest | ProviderRegistry, retry backoff + jitter, scope reconciliation | 3 / 3 passed |
-| `@cloudpilot/providers-mock` Vitest | Mock credentials, multi-account isolation, pagination, retry/permission errors | 4 / 4 passed |
-| `@cloudpilot/providers-cloudflare` Vitest (mocked transport) | User/account tokens, account access check, expired/401/403/wrong account, multi-page Zones/DNS/Pages (`per_page=10`), R2 cursor pagination, HTTP 429 `Retry-After`, 5xx, timeout, malformed JSON, dedup, identity stability on token rotation, cross-account isolation, partial failure without false deletion, per-account concurrency ceiling, secret redaction | 8 / 8 passed |
-| `@cloudpilot/db` Vitest | Drizzle schema & additive SQL migrations (`0000` + `0001`) on PGlite | 1 / 1 passed |
-| `@cloudpilot/api` Vitest | Auth, tenant isolation, RBAC, idempotency, real-provider 503 gate on dev/memory OpenBao, Cloudflare onboard/validate/rotate/filter/disconnect | 2 / 2 passed |
-| `@cloudpilot/worker` Vitest | Mock discovery/reconciliation, auth/permission mapping, Cloudflare per-scope partial sync, rotation version invalidation, concurrent sync lock, periodic scheduler | 3 / 3 passed |
-| `@cloudpilot/web` Vitest | UI states, PartialSyncBanner, console shell navigation/theme, Cloudflare onboarding form & scope overview | 3 / 3 passed |
-| Playwright E2E (`console.spec.ts`) | Test 1: live Phase 1 regression against local Docker stack; Test 2: mocked Cloudflare onboarding, scope pills, overview modal, inventory filters, partial banner, reconnect rotation, zero credential leakage | 2 / 2 passed (25.9s) |
+## Accounts and resources
 
-## Live Hardened OpenBao Container Verification
+A workspace contains one or more cloud accounts. Each connection represents one external provider account. Each discovered resource belongs to one connection. Use **Cloud Accounts → Connect cloud account** to select a provider, review and connect. Check the first run under **Sync Runs**, then open **Resource Inventory**. Select a resource to inspect its metadata. Use **Sync** to discover changes made at the provider. There are no cloud resource mutation controls.
 
-Verified directly against local Docker container `cloudpilot-openbao-secure` (`https://127.0.0.1:8202`, TLS 1.2+, Raft storage):
-- API AppRole login and KV v2 write/read/delete over verified custom CA TLS (`getRealProviderReadiness().ready === true`).
-- Worker AppRole KV v2 read succeeds; Worker KV v2 write (`putSecret`) and metadata delete (`deleteSecret`) denied with HTTP `403 SECRET_PERMISSION_DENIED`.
-- Arbitrary invalid token denied with HTTP `403`.
-- Attempting runtime configuration with the OpenBao root token rejected by `OpenBaoSecretStore.assertRuntimePolicy()`.
-- Restarting `cloudpilot-openbao-secure` transitions vault to `sealed`; running `infra/openbao/scripts/unseal.mjs` restores active state and confirms previously written KV secrets persist intact.
-- Encrypted Raft snapshot creation (`infra/openbao/scripts/backup.mjs`) succeeded (`28255 bytes`).
-- Booting `apps/api/dist/index.js` with `infra/openbao/secrets/api.env` returned `GET /health` HTTP `200`: `{"status":"ok","dependencies":{"postgres":"ok","secrets":"ok","secretsMode":"hardened","secretsTls":true,"redisQueue":"ok"}}`.
+## API and storage
 
-## Live Cloudflare API Verification Status
+Existing Better Auth sessions and workspace roles protect the workspace routes. Paths below are relative to `/api/workspaces/:workspaceId`, except for the first two rows.
 
-- **Not executed** in automated or manual verification during this phase because no live user-supplied Cloudflare API credentials were provided (all Cloudflare adapter, API, worker, and UI checks ran against mocked Cloudflare API v4 HTTP transports per Phase 2 safety guidelines).
+| Method and path | Behavior |
+| --- | --- |
+| `GET /health` | Database, Redis, vault mode and TLS health |
+| `GET /api/providers` | Adapter availability and secret-store readiness |
+| `GET /cloud-accounts` | Account health, capability summaries and inventory counts |
+| `POST /cloud-accounts` | Validate, store credential and enqueue initial sync |
+| `POST /cloud-accounts/:accountId/validate` | Recheck identity and service access |
+| `POST /cloud-accounts/:accountId/reconnect` | Rotate the credential for the same account and schedule discovery |
+| `POST /cloud-accounts/:accountId/sync` | Queue a manual run with deduplication |
+| `DELETE /cloud-accounts/:accountId` | Remove local connection, inventory and stored credential |
+| `GET /inventory-summary` | New aggregate by account, provider, category, type, region and status |
+| `GET /resources` | Paginated inventory with search, provider, account, kind, type, region, status, tag and sort parameters |
+| `GET /sync-runs` and `GET /audit-logs` | History and access-controlled audits |
 
-## Known Limitations & Operational Notes
+No new migrations were required. The existing `0000` and `0001` migrations already cover resource identity, scope results, relationships and credential versions. Tests used PGlite and disposable PostgreSQL 17. This milestone did not change existing database records or Docker volumes.
 
-- **Cloudflare API token permission prerequisites**: Tokens without `Account Settings:Read` fail initial account access verification (`GET /accounts/{account_id}`). Tokens without individual service scopes (for example `DNS:Read`) connect cleanly and report partial scope restrictions rather than failing onboarding.
-- **Manual OpenBao unseal on host restart**: Hardened OpenBao uses Shamir unseal keys (`3` shares / `2` threshold) rather than cloud KMS auto-unseal, requiring `node infra/openbao/scripts/unseal.mjs` after container or Docker daemon restarts.
-- **No billing or mutation operations**: Cloudflare Workers source code, Pages `env_vars`, R2 object contents, billing metrics, and resource mutations remain explicitly unimplemented/excluded in Phase 2.
+## Cloudflare access
+
+Use a scoped user-owned or account-owned API token for the selected account. Account Settings Read is required. For the desired services grant Zone Read, DNS Read, Workers Metadata Read-Only, Pages Metadata Read, Workers R2 Storage Metadata Read, D1 Metadata Read, Workers KV Storage Metadata Read, Cloudflare Tunnel Read and Queues Metadata Read. Restrict DNS visibility to intended zones. Validate grants when issuing the token. Verification checks token validity and identity, and cannot establish that extra write permissions are absent.
+
+The [provider guide](../providers/CLOUDFLARE.md#service-matrix) links the official API v4 references used to check endpoints, response fields, pagination and permissions. The adapter uses GET only, rejects redirects, validates identities and keeps allowlisted metadata. No source, environment secret, bucket object, database row, queue message or KV value endpoints are called.
+
+## Test results
+
+Local verification ran on Windows with Node.js 24.12.0, pnpm 10.0.0, Turbo 2.11.14 and Vitest 3.2.7. The final uncached regression command completed **36 of 36 tasks** in **2m 23.478s**. All nine packages passed lint, type checking, build and tests. The GitHub-hosted workflow has not been executed here.
+
+```powershell
+pnpm exec turbo run lint check-types build test --concurrency=2 --force --output-logs=errors-only
+```
+
+| Vitest workspace | Passed | Coverage |
+| --- | ---: | --- |
+| shared | 4 | Schemas, role checks and redaction |
+| db | 1 | Test schema and database behavior |
+| provider-core | 3 | Registry, retry and reconciliation |
+| providers-mock | 4 | Mock provider contract and scenarios |
+| providers-cloudflare | 11 | Both token types, expiry, normalization, scope failures, pagination, identity, 429, retries, timeouts, credential leakage and concurrency |
+| secrets | 7 | References, store isolation, TLS, AppRole, role mismatch and root rejection |
+| api | 3 | Local origin alias, RBAC, cross-tenant denial, idempotency, onboarding, filtering, rotation and disconnect |
+| worker | 5 | Reconciliation, duplicates, failed publication, interrupted jobs, workspace isolation, partial results and rotation races |
+| web | 3 | Console unit tests |
+| **Total** | **41** | **0 failed** |
+
+**Browser verification** ran the same two tests twice against isolated local services. Both passed with development OpenBao in 24.6 seconds. Both passed with separate API and worker AppRoles over TLS in 26.7 seconds. Health reported PostgreSQL, Redis and secrets available, hardened mode and TLS enabled in the second run. The Mock Cloud scenario used real local API, worker, queue and database processes. It observed six new resources, six unchanged on repeat, a deliberate expired credential and successful recovery. It also covered account and workspace switching, role restrictions, inventory filters, inspection, theme and mobile navigation. The Cloudflare scenario intercepted application responses to exercise onboarding, partial access, account inspection, filtering and reconnect. Adapter tests separately simulated Cloudflare HTTP responses.
+
+**OpenBao verification** used isolated Raft directories and loopback listeners. A fresh bootstrap succeeded after adding a retry for newly mounted KV configuration. The hardening script verified TLS, separate roles, root rejection, worker write and delete denials (403), invalid-token denial, sealed restart, unseal and secret persistence, replacement and purge (404). A separate isolated snapshot produced 28,288 bytes. No snapshot was restored. The tests inspected secret handling in responses, logs, account records and queue payloads using synthetic values.
+
+## Browser evidence
+
+| Capture | Evidence |
+| --- | --- |
+| [Overview](screenshots/overview.png) | Mock Cloud, one account and six synchronized resources |
+| [Cloudflare connection](screenshots/cloudflare-connect.png) | Fixture account, empty token field and permission guidance |
+| [Cloudflare accounts](screenshots/cloudflare-accounts.png) | Fixture account health and service access |
+| [Cloudflare inventory](screenshots/cloudflare-inventory.png) | Fixture resource inspection and filtering |
+
+## Files changed
+
+| Area | Paths |
+| --- | --- |
+| Project | `.github/workflows/ci.yml`, `turbo.json`, `docker-compose.secure.yml`, `README.md` |
+| API | `apps/api/src/` → `api.test.ts`, `app.ts`, `index.ts`, `queue.ts`, `routes/cloud-accounts.ts`, `routes/inventory.ts` |
+| Worker | `apps/worker/src/` → `index.ts`, `processor.ts`, `scheduler.ts`, `worker.test.ts` |
+| Console | `apps/web/e2e/console.spec.ts`, `apps/web/src/App.tsx`, `apps/web/src/lib/api.ts` |
+| Components | `apps/web/src/components/` → `CloudAccountsView.tsx`, `ConsoleShell.tsx`, `OperationsViews.tsx`, `ResourcesView.tsx`, `StateViews.tsx`, `ui/dialog.tsx` and new `WorkspaceViews.tsx` |
+| Provider core | `packages/provider-core/src/` → `provider-core.test.ts`, `registry.ts`, `retry.ts` |
+| Cloudflare | `packages/providers-cloudflare/src/` → `adapter.ts`, `client.ts`, `schemas.ts`, `providers-cloudflare.test.ts` |
+| Security | `infra/openbao/scripts/` → `bootstrap.mjs`, `verify-hardening.mjs`. `packages/secrets/src/` → `openbao.ts`, `ref.ts`, `secrets.test.ts` |
+| Shared | `packages/shared/src/` → `redact.ts`, `schemas.ts` |
+| Documentation | `docs/` → `ARCHITECTURE.md`, `DESIGN.md`, `IMPLEMENTATION_PLAN.md`, `SETUP.md`, `providers/CLOUDFLARE.md`, `security/OPENBAO_HARDENING.md`, `testing/PHASE_2_REPORT.md` and four new PNGs under `testing/screenshots/` |
+
+The local, ignored API and worker role files also received corrected CA paths after the checkout moved. No role credential values changed.
+
+## Run locally
+
+Use the [setup instructions](../SETUP.md) for environment selection. For a new local Mock Cloud installation only, run the following from the checkout.
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+pnpm install --frozen-lockfile
+docker compose up -d
+pnpm build
+pnpm db:migrate
+pnpm dev
+```
+
+Check both database URLs before migrating and skip that command on a current database. Browse to [the console](http://127.0.0.1:5173). For a configured and unsealed secure deployment, set `$env:CLOUDPILOT_USE_APPROLE = 'true'` in a clean PowerShell session before `pnpm dev`. Run `pnpm --filter @cloudpilot/web test:e2e` only against a disposable test stack.
+
+## Outstanding work and limitations
+
+- The existing secure container references the checkout's previous directory. The configuration is present in the current checkout. A Compose dry run showed that the container needs recreation with the original Raft volume. Only the local CA paths were repaired. Follow [recovery after a checkout move](../security/OPENBAO_HARDENING.md#recover-after-a-checkout-move) before using this installation with real credentials.
+- Live Cloudflare token grants, provider response variations and authenticated dashboard links remain unverified. R2 discovery uses the default jurisdiction. Tunnels cover cloudflared. A valid token with narrower zone visibility may return a successful shorter list. Keep visibility consistent when rotating. Rate pacing is per client, so shared quotas can still be exhausted.
+- OpenBao and PostgreSQL cannot commit atomically together. Check the credential reference and reconnect after a process interruption during rotation or disconnect.
+- The remaining provider adapters, infrastructure mutations, billing and utilization metrics are outside this milestone. The next milestone after review is **2.3, Supabase Management API**. Planned providers remain disabled.

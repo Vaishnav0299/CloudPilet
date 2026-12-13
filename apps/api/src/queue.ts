@@ -32,6 +32,7 @@ export class BullMqSyncQueueProducer implements SyncQueueProducer {
         backoff: {
           type: 'exponential',
           delay: 1000,
+          jitter: 0.2,
         },
         removeOnComplete: { count: 200 },
         removeOnFail: { count: 500 },

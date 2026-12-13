@@ -12,7 +12,6 @@ import {
 import {
   decodeOffsetCursor,
   encodeOffsetCursor,
-  redactString,
   sanitizeMetadata,
   type ProviderCapabilities,
   type ScopeAccessStatus,
@@ -42,7 +41,10 @@ const STATIC_CLOUDFLARE_CAPABILITIES: ProviderCapabilities = {
   pagination: true,
   readOnlyVerified: true,
   mutationsSupported: false,
-  supportedResourceKinds: ['dns_zone', 'network', 'serverless_function', 'object_storage'],
+  supportedResourceKinds: [
+    'dns_zone', 'network', 'serverless_function', 'object_storage', 'database',
+    'application_hosting', 'message_queue',
+  ],
 };
 
 function classifyScopeError(err: unknown): {
@@ -51,6 +53,7 @@ function classifyScopeError(err: unknown): {
   errorMessage: string;
 } {
   if (err instanceof ProviderError) {
+    if (err.code === 'AUTH_FAILED') throw err;
     const isUnsupported = Boolean(
       (err.details as { unsupported?: unknown } | undefined)?.unsupported,
     );
@@ -84,7 +87,7 @@ function classifyScopeError(err: unknown): {
   return {
     status: 'temporarily_unavailable',
     errorCode: 'UNAVAILABLE',
-    errorMessage: err instanceof Error ? err.message : 'Service probe failed',
+    errorMessage: 'Service probe failed',
   };
 }
 
@@ -99,7 +102,7 @@ function normalizeZone(accountId: string, zone: CloudflareZone): NormalizedCloud
     region: 'global',
     status: zone.paused ? 'stopped' : zone.status === 'active' ? 'active' : 'unknown',
     tags: {
-      zoneType: zone.type ?? 'full',
+      zoneType: zone.type ?? 'unknown',
       plan: zone.plan?.name ?? 'unknown',
     },
     metadata: sanitizeMetadata({
@@ -127,7 +130,7 @@ function normalizeDnsRecord(
     scopeKey: 'dns_records',
     name: `${record.name} (${record.type})`,
     region: 'global',
-    status: 'active',
+    status: 'unknown',
     tags: {
       zone: zone.name,
       recordType: record.type,
@@ -143,8 +146,6 @@ function normalizeDnsRecord(
       proxied: record.proxied,
       proxiable: record.proxiable,
       locked: record.locked,
-      contentPreview:
-        typeof record.content === 'string' ? redactString(record.content).slice(0, 120) : null,
       modifiedOn: record.modified_on ?? null,
     }),
   };
@@ -162,9 +163,9 @@ function normalizeWorker(
     scopeKey: 'workers',
     name: script.id,
     region: 'global',
-    status: 'active',
+    status: 'unknown',
     tags: {
-      usageModel: script.usage_model ?? 'standard',
+      usageModel: script.usage_model ?? 'unknown',
     },
     metadata: sanitizeMetadata({
       scriptId: script.id,
@@ -184,15 +185,15 @@ function normalizePagesProject(
   const stageStatus = project.latest_deployment?.latest_stage?.status;
   return {
     externalId: `cf:${accountId}:pages:${project.id ?? project.name}`,
-    kind: 'serverless_function',
+    kind: 'application_hosting',
     providerResourceType: 'cloudflare.pages_project',
     parentExternalId: null,
     scopeKey: 'pages',
     name: project.name,
     region: 'global',
-    status: stageStatus === 'failure' ? 'degraded' : 'active',
+    status: stageStatus === 'success' ? 'active' : stageStatus === 'failure' ? 'degraded' : 'unknown',
     tags: {
-      branch: project.production_branch ?? 'main',
+      branch: project.production_branch ?? 'unknown',
     },
     metadata: sanitizeMetadata({
       projectId: project.id ?? project.name,
@@ -201,7 +202,6 @@ function normalizePagesProject(
       productionBranch: project.production_branch ?? null,
       latestDeploymentId: project.latest_deployment?.id ?? null,
       latestDeploymentEnvironment: project.latest_deployment?.environment ?? null,
-      latestDeploymentUrl: project.latest_deployment?.url ?? null,
       latestStageStatus: stageStatus ?? null,
       createdOn: project.created_on ?? null,
     }),
@@ -217,9 +217,9 @@ function normalizeR2Bucket(accountId: string, bucket: CloudflareR2Bucket): Norma
     scopeKey: 'r2_buckets',
     name: bucket.name,
     region: bucket.location?.toLowerCase() || 'auto',
-    status: 'active',
+    status: 'unknown',
     tags: {
-      storageClass: bucket.storage_class ?? 'Standard',
+      storageClass: bucket.storage_class ?? 'unknown',
     },
     metadata: sanitizeMetadata({
       bucketName: bucket.name,
@@ -231,11 +231,137 @@ function normalizeR2Bucket(accountId: string, bucket: CloudflareR2Bucket): Norma
   };
 }
 
+const scopeKinds = {
+  zones: 'dns_zone',
+  dns_records: 'network',
+  workers: 'serverless_function',
+  pages: 'application_hosting',
+  r2_buckets: 'object_storage',
+  d1: 'database',
+  kv: 'database',
+  tunnels: 'network',
+  queues: 'message_queue',
+} as const;
+
+function capabilitiesFor(scopes: { scopeKey: string; status: ScopeAccessStatus }[]): ProviderCapabilities {
+  const authorized = new Set(scopes.filter((scope) => scope.status === 'authorized').map((s) => s.scopeKey));
+  const kinds = Object.entries(scopeKinds).filter(([scope]) => authorized.has(scope)).map(([, kind]) => kind);
+  return { ...STATIC_CLOUDFLARE_CAPABILITIES, supportedResourceKinds: [...new Set(kinds)] };
+}
+
+interface AccountService {
+  scopeKey: keyof typeof scopeKinds;
+  displayName: string;
+  run(probe?: boolean): Promise<NormalizedCloudResource[]>;
+}
+
+function accountServices(client: CloudflareApiClient, accountId: string): AccountService[] {
+  return [
+    {
+      scopeKey: 'workers',
+      displayName: 'Workers Scripts',
+      run: async () => (await client.listWorkersScripts(accountId)).map((s) => normalizeWorker(accountId, s)),
+    },
+    {
+      scopeKey: 'pages',
+      displayName: 'Pages Projects',
+      run: async (probe) => {
+        const rows = probe ? (await client.listPagesProjectsPage(accountId, 1, 1)).result
+          : await client.listAllPagesProjects(accountId);
+        return rows.map((p) => normalizePagesProject(accountId, p));
+      },
+    },
+    {
+      scopeKey: 'r2_buckets',
+      displayName: 'R2 Buckets',
+      run: async (probe) => {
+        const rows = probe ? (await client.listR2BucketsPage(accountId, undefined, 1)).result.buckets
+          : await client.listAllR2Buckets(accountId);
+        return rows.map((b) => normalizeR2Bucket(accountId, b));
+      },
+    },
+    {
+      scopeKey: 'd1',
+      displayName: 'D1 Databases',
+      run: async (probe) => (await client.listDatabases(accountId, probe)).map((db) => ({
+        externalId: `cf:${accountId}:d1:${db.uuid}`,
+        providerResourceType: 'cloudflare.d1_database',
+        kind: scopeKinds.d1,
+        scopeKey: 'd1',
+        name: db.name,
+        region: db.jurisdiction ?? 'global',
+        status: 'unknown',
+        tags: {},
+        metadata: { databaseId: db.uuid, createdAt: db.created_at, fileSize: db.file_size, version: db.version },
+      })),
+    },
+    {
+      scopeKey: 'kv',
+      displayName: 'KV Namespaces',
+      run: async (probe) => (await client.listNamespaces(accountId, probe)).map((ns) => ({
+        externalId: `cf:${accountId}:kv:${ns.id}`,
+        providerResourceType: 'cloudflare.kv_namespace',
+        kind: scopeKinds.kv,
+        scopeKey: 'kv',
+        name: ns.title,
+        region: ns.jurisdiction ?? 'global',
+        status: 'unknown',
+        tags: {},
+        metadata: { namespaceId: ns.id, supportsUrlEncoding: ns.supports_url_encoding },
+      })),
+    },
+    {
+      scopeKey: 'tunnels',
+      displayName: 'Cloudflare Tunnels',
+      run: async (probe) => (await client.listTunnels(accountId, probe)).map((tunnel) => ({
+        externalId: `cf:${accountId}:tunnel:${tunnel.id}`,
+        providerResourceType: 'cloudflare.tunnel',
+        kind: scopeKinds.tunnels,
+        scopeKey: 'tunnels',
+        name: tunnel.name,
+        region: 'global',
+        status: tunnelStatus(tunnel.status),
+        tags: {},
+        metadata: { tunnelId: tunnel.id, cfStatus: tunnel.status, createdAt: tunnel.created_at, configSource: tunnel.config_src },
+      })),
+    },
+    {
+      scopeKey: 'queues',
+      displayName: 'Queues',
+      run: async (probe) => (await client.listQueues(accountId, probe)).map((queue) => ({
+        externalId: `cf:${accountId}:queue:${queue.queue_id}`,
+        providerResourceType: 'cloudflare.queue',
+        kind: scopeKinds.queues,
+        scopeKey: 'queues',
+        name: queue.queue_name,
+        region: 'global',
+        status: queue.settings?.delivery_paused ? 'stopped' : 'unknown',
+        tags: {},
+        metadata: {
+          queueId: queue.queue_id, createdOn: queue.created_on,
+          cfStatus: queue.settings?.delivery_paused ? 'delivery_paused' : null,
+          consumerCount: queue.consumers_total_count, producerCount: queue.producers_total_count,
+        },
+      })),
+    },
+  ];
+}
+
+function tunnelStatus(status?: string | null): NormalizedCloudResource['status'] {
+  switch (status) {
+    case 'healthy': return 'active';
+    case 'degraded': return 'degraded';
+    case 'down': return 'error';
+    case 'inactive': return 'stopped';
+    default: return 'unknown';
+  }
+}
+
 export class CloudflareProviderAdapter implements CloudProviderAdapter {
   readonly providerId = 'cloudflare' as const;
   readonly displayName = 'Cloudflare';
   readonly description =
-    'Read-only discovery for Cloudflare zones, DNS records, Workers scripts, Pages projects, and R2 buckets.';
+    'Cloudflare account, zones, DNS records, Workers, Pages, R2, D1, KV, tunnels and queues.';
   readonly integrationOrder = 2;
   readonly requiresSecureSecretStore = true;
   readonly credentialSchema = cloudflareCredentialSchema;
@@ -248,7 +374,7 @@ export class CloudflareProviderAdapter implements CloudProviderAdapter {
       throw new ProviderError({
         providerId: 'cloudflare',
         code: 'INVALID_CONFIG',
-        message: parsed.error.issues[0]?.message ?? 'Invalid Cloudflare credentials',
+        message: 'Check the account ID, token type and scoped Cloudflare token',
       });
     }
     return parsed.data;
@@ -274,33 +400,7 @@ export class CloudflareProviderAdapter implements CloudProviderAdapter {
       return STATIC_CLOUDFLARE_CAPABILITIES;
     }
 
-    const creds = this.parseCredentials(credentials);
-    const client = this.createClient(creds);
-    const [zonesProbe, workersProbe, pagesProbe, r2Probe] = await Promise.allSettled([
-      client.listZonesPage(creds.accountId, 1, 1),
-      client.listWorkersScripts(creds.accountId),
-      client.listPagesProjectsPage(creds.accountId, 1, 1),
-      client.listR2BucketsPage(creds.accountId, undefined, 1),
-    ]);
-
-    const supportedResourceKinds: ProviderCapabilities['supportedResourceKinds'] = [];
-    if (zonesProbe.status === 'fulfilled') {
-      supportedResourceKinds.push('dns_zone', 'network');
-    }
-    if (workersProbe.status === 'fulfilled' || pagesProbe.status === 'fulfilled') {
-      supportedResourceKinds.push('serverless_function');
-    }
-    if (r2Probe.status === 'fulfilled') {
-      supportedResourceKinds.push('object_storage');
-    }
-
-    return {
-      ...STATIC_CLOUDFLARE_CAPABILITIES,
-      supportedResourceKinds:
-        supportedResourceKinds.length > 0
-          ? supportedResourceKinds
-          : STATIC_CLOUDFLARE_CAPABILITIES.supportedResourceKinds,
-    };
+    return (await this.validateCredentials(credentials)).capabilities;
   }
 
   async validateCredentials(credentials: Record<string, unknown>): Promise<ValidatedAccountInfo> {
@@ -392,37 +492,9 @@ export class CloudflareProviderAdapter implements CloudProviderAdapter {
       });
     }
 
-    const otherServices: Array<{
-      scopeKey: string;
-      displayName: string;
-      probe: () => Promise<number>;
-    }> = [
-      {
-        scopeKey: 'workers',
-        displayName: 'Workers Scripts',
-        probe: async () => (await client.listWorkersScripts(creds.accountId)).length,
-      },
-      {
-        scopeKey: 'pages',
-        displayName: 'Pages Projects',
-        probe: async () => {
-          const p = await client.listPagesProjectsPage(creds.accountId, 1, 1);
-          return p.resultInfo?.total_count ?? p.result.length;
-        },
-      },
-      {
-        scopeKey: 'r2_buckets',
-        displayName: 'R2 Buckets',
-        probe: async () => {
-          const b = await client.listR2BucketsPage(creds.accountId, undefined, 1);
-          return b.result.buckets.length;
-        },
-      },
-    ];
-
-    for (const svc of otherServices) {
+    for (const svc of accountServices(client, creds.accountId)) {
       try {
-        const count = await svc.probe();
+        const count = (await svc.run(true)).length;
         scopeSummaries.push({
           scopeKey: svc.scopeKey,
           displayName: svc.displayName,
@@ -448,7 +520,7 @@ export class CloudflareProviderAdapter implements CloudProviderAdapter {
       }
     }
 
-    const capabilities = await this.detectCapabilities(credentials);
+    const capabilities = capabilitiesFor(scopeSummaries);
 
     return {
       externalAccountId: account.id.toLowerCase(),
@@ -456,7 +528,7 @@ export class CloudflareProviderAdapter implements CloudProviderAdapter {
       capabilities,
       metadata: sanitizeMetadata({
         accountName: account.name,
-        accountType: account.type ?? 'standard',
+        accountType: account.type ?? 'unknown',
         tokenType: creds.tokenType,
         enforceTwoFactor: account.settings?.enforce_twofactor ?? null,
         readOnlyVerified: true,
@@ -573,38 +645,7 @@ export class CloudflareProviderAdapter implements CloudProviderAdapter {
       }
     }
 
-    const accountServices: Array<{
-      scopeKey: string;
-      displayName: string;
-      run: () => Promise<NormalizedCloudResource[]>;
-    }> = [
-      {
-        scopeKey: 'workers',
-        displayName: 'Workers Scripts',
-        run: async () =>
-          (await client.listWorkersScripts(creds.accountId)).map((script) =>
-            normalizeWorker(creds.accountId, script),
-          ),
-      },
-      {
-        scopeKey: 'pages',
-        displayName: 'Pages Projects',
-        run: async () =>
-          (await client.listAllPagesProjects(creds.accountId)).map((project) =>
-            normalizePagesProject(creds.accountId, project),
-          ),
-      },
-      {
-        scopeKey: 'r2_buckets',
-        displayName: 'R2 Buckets',
-        run: async () =>
-          (await client.listAllR2Buckets(creds.accountId)).map((bucket) =>
-            normalizeR2Bucket(creds.accountId, bucket),
-          ),
-      },
-    ];
-
-    for (const svc of accountServices) {
+    for (const svc of accountServices(client, creds.accountId)) {
       try {
         const resources = await svc.run();
         scopes.push({
@@ -632,12 +673,12 @@ export class CloudflareProviderAdapter implements CloudProviderAdapter {
       scopes,
       accountMetadata: sanitizeMetadata({
         accountName: account.name,
-        accountType: account.type ?? 'standard',
+        accountType: account.type ?? 'unknown',
         tokenType: creds.tokenType,
         enforceTwoFactor: account.settings?.enforce_twofactor ?? null,
         readOnlyVerified: true,
       }),
-      capabilities: STATIC_CLOUDFLARE_CAPABILITIES,
+      capabilities: capabilitiesFor(scopes),
     };
   }
 

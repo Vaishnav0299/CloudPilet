@@ -253,6 +253,10 @@ describe('CloudflareProviderAdapter and CloudflareApiClient', () => {
           result_info: {},
         });
       }
+      if (['d1/database', 'storage/kv/namespaces', 'cfd_tunnel', 'queues'].some((route) =>
+        u.pathname === `/client/v4/accounts/${ACC_A}/${route}`)) {
+        return jsonResponse({ success: true, result: [] });
+      }
       return jsonResponse({ success: false, errors: [] }, 404);
     });
 
@@ -291,6 +295,80 @@ describe('CloudflareProviderAdapter and CloudflareApiClient', () => {
 
     const recon = reconcileInventory([], resourcesA);
     expect(recon.summary.created).toBe(resourcesA.length - 1); // deduped duplicate worker-auth!
+  });
+
+  it('reads only metadata from D1, KV, active tunnels and queues, including count-based pagination', async () => {
+    const paths: string[] = [];
+    const adapter = createFastAdapter(async (url, init) => {
+      const { pathname, searchParams } = new URL(url);
+      paths.push(pathname);
+      if (init.method !== 'GET' || init.redirect !== 'error') throw new Error('Unsafe transport');
+      const page = Number(searchParams.get('page'));
+      const prefix = `/client/v4/accounts/${ACC_A}`;
+      const ok = (result: unknown) => jsonResponse({ success: true, result });
+      if (pathname.endsWith('/tokens/verify')) return ok({ id: 'token', status: 'active' });
+      if (pathname === prefix) return ok({ id: ACC_A, name: 'Example' });
+      if (pathname === prefix + '/d1/database') return jsonResponse({
+        success: true, result: [{ uuid: 'db-' + page, name: 'Database ' + page, rows: 'private-value' }],
+        result_info: { page, per_page: 1, total_count: 2 },
+      });
+      if (pathname === prefix + '/storage/kv/namespaces') return ok([
+        { id: 'kv-1', title: 'Names', values: 'private-value' },
+      ]);
+      if (pathname === prefix + '/cfd_tunnel' && searchParams.get('is_deleted') === 'false') return ok([
+        { id: 't1', name: 'Edge', status: 'healthy', connections: ['private-value'] },
+        { id: 't2', name: 'Private', status: 'unrecognized', account_tag: ACC_A },
+      ]);
+      if (pathname === prefix + '/queues') return ok([
+        { queue_id: 'q1', queue_name: 'Jobs', settings: { delivery_paused: true }, consumers: ['private-value'] },
+      ]);
+      if (pathname.endsWith('/r2/buckets')) return ok({ buckets: [] });
+      return ok([]);
+    });
+    const run = await adapter.discoverScopedResources({ accountId: ACC_A, apiToken: SECRET_TOKEN_A });
+    const resources = run.scopes.flatMap((scope) => scope.resources);
+    expect(resources.map((item) => item.externalId)).toEqual(
+      ['d1:db-1', 'd1:db-2', 'kv:kv-1', 'tunnel:t1', 'tunnel:t2', 'queue:q1'].map((id) => `cf:${ACC_A}:${id}`),
+    );
+    expect(resources.map((item) => item.status)).toEqual(['unknown', 'unknown', 'unknown', 'active', 'unknown', 'stopped']);
+    expect(JSON.stringify(run)).not.toContain('private-value');
+    expect(paths).toHaveLength(11);
+  });
+
+  it('rejects foreign account data, malformed pagination and repeated R2 cursors', async () => {
+    const client = new CloudflareApiClient({
+      apiToken: SECRET_TOKEN_A,
+      transport: async (url) => {
+        const path = new URL(url).pathname;
+        if (path.endsWith('/zones')) return jsonResponse({
+          success: true, result: [{ id: 'zone', name: 'invalid.example', account: { id: ACC_B } }],
+        });
+        if (path.endsWith('/r2/buckets')) return jsonResponse({
+          success: true, result: { buckets: [{ name: 'bucket' }] }, result_info: { cursor: 'loop' },
+        });
+        if (path.endsWith('/d1/database')) return jsonResponse({
+          success: true, result: [], result_info: { total_count: 1 },
+        });
+        return jsonResponse({ success: true, result: { id: ACC_B, name: 'Other' } });
+      },
+    });
+    await expect(client.getAccount(ACC_A)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    await expect(client.listAllZones(ACC_A)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    await expect(client.listDatabases(ACC_A)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(client.listAllR2Buckets(ACC_A)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('redacts tokens echoed in metadata, network logs and errors', async () => {
+    const logs: unknown[] = [];
+    const adapter = createFastAdapter(async (url) => {
+      if (url.endsWith('/tokens/verify')) return jsonResponse({ success: true, result: { id: 'id', status: 'active' } });
+      if (url.endsWith(ACC_A)) return jsonResponse({ success: true, result: { id: ACC_A, name: SECRET_TOKEN_A } });
+      throw new Error(SECRET_TOKEN_A);
+    }, logs);
+    const run = await adapter.discoverScopedResources({ accountId: ACC_A, apiToken: SECRET_TOKEN_A });
+    expect(logs.length).toBeGreaterThan(0);
+    expect(JSON.stringify([logs, run])).not.toContain(SECRET_TOKEN_A);
+    expect(run.scopes.find((scope) => scope.scopeKey === 'd1')?.status).toBe('temporarily_unavailable');
   });
 
   it('handles HTTP 429 Retry-After, 5xx retries, timeouts, and malformed JSON responses', async () => {
