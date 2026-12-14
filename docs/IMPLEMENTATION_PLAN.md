@@ -48,3 +48,7 @@ See the [audit and implementation checklist](PHASE_3_CHECKLIST.md), [provider ac
 2. Evaluate Cloudflare DNS management separately after inventory acceptance. Verify current API contracts, zone-specific credentials, conflict detection and record read-back. Keep DNS deletion disabled.
 3. Complete provider-specific inventory and security acceptance before introducing AWS EC2 or DigitalOcean Droplet actions. Provisioning, destructive actions and live tests require independent approval.
 4. Defer other management areas until their adapters and protections have been reviewed. The remaining Phase 2 inventory milestones remain open.
+
+## Phase 4 billing foundation
+
+The [implementation checklist](PHASE_4_CHECKLIST.md) and [verification report](testing/PHASE_4_REPORT.md) cover the first FinOps milestone. Only the local simulator is enabled. Review the [capability matrix](finops/PROVIDER_CAPABILITIES.md) before each subsequent adapter. AWS billing comes first, then DigitalOcean and Cloudflare. Paid access, live tests, delivery integrations and exports require separate authorization and acceptance. Infrastructure permissions remain independent.

@@ -81,6 +81,10 @@ The discovery worker reads inventory credentials. The operation worker has a dif
 
 Migration `0002_operation_foundation` adds 11 tables. Composite foreign keys bind account, resource and operation references to their workspace. Workspace transactions serialize management decisions with policy and grant changes. Resource locks also enforce one outstanding operation per account. The worker releases locks after definitive outcomes and retains them for unknown outcomes. Discovery retains previously verified simulator state across scans.
 
+## Billing and cost analysis
+
+The [FinOps service](finops/ARCHITECTURE.md) has its own payer identity, queue and background process. Discovery mappings are optional. Daily revision pointers restrict reads to verified imports. A failed page leaves existing published totals intact. The billing worker never invokes infrastructure operations. The [cost model](finops/BILLING_MODEL.md) defines currency and missing-data behavior.
+
 ## Local boundaries
 
 Docker publishes PostgreSQL 5433, Redis 6379, test OpenBao 8200 and TLS OpenBao 8202 on loopback only. The Vite console on port 5173 proxies API calls and health checks to port 3001. The [setup guide](SETUP.md) covers the local origin alias and isolated test services.

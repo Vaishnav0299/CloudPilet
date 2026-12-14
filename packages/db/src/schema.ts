@@ -1,5 +1,6 @@
+import { sql } from 'drizzle-orm';
 import type {
-  ActionName, ActionParams, OperationPreview, OperationState, OperationPolicy, Protection,
+  BudgetInput, CostLine, Currency, ActionName, ActionParams, OperationPreview, OperationState, OperationPolicy, Protection,
   CloudAccountStatus,
   CloudResourceKind,
   CloudResourceStatus,
@@ -8,7 +9,7 @@ import type {
   ServiceScopeSummary,
 } from '@cloudpilot/shared';
 import {
-  type AnyPgColumn, foreignKey, primaryKey, serial,
+  date, numeric, unique, type AnyPgColumn, foreignKey, primaryKey, serial,
   boolean,
   index,
   integer,
@@ -374,7 +375,111 @@ export const operationOutbox = pgTable('operation_outbox', {
   nextAt: timestamp('next_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => [operationFK(t), primaryKey({ columns: [t.operationId] }), index('op_delivery_due').on(t.dead, t.nextAt)]);
 
+
+// Financial history belongs to the payer. Disconnecting inventory removes only its mapping.
+const money = (name: string) => numeric(name, { precision: 38, scale: 9 });
+const denomination = () => text('currency').$type<Currency>().notNull();
+const key = () => text('id').primaryKey();
+const payerKey = () => ({ workspaceId: workspaceKey(), billingId: text('billing_id').notNull() });
+const payerFK = (t: { workspaceId: TextKey; billingId: TextKey }) => foreignKey({
+  columns: [t.workspaceId, t.billingId], foreignColumns: [billingAccounts.workspaceId, billingAccounts.id],
+});
+export const billingAccounts = pgTable('billing_accounts', {
+  id: key(), workspaceId: workspaceKey(), provider: text('provider').$type<ProviderId>().notNull(),
+  payer: text('payer').notNull(), currency: denomination(), createdAt: created(),
+}, t => [unique('billing_owner').on(t.workspaceId,t.id),
+  unique('billing_payer').on(t.workspaceId,t.provider,t.payer)]).enableRLS();
+export const billingSources = pgTable('billing_sources', {
+  ...payerKey(), refreshHours: integer('refresh_hours').notNull(), nextAt: timestamp('next_at',{withTimezone:true}).notNull(),
+  credentialVersion: integer('credential_version').notNull().default(1), secretRef: text('secret_ref'),
+  lastSuccess: timestamp('last_success',{withTimezone:true}), coverageStart: date('coverage_start'),
+  coverageEnd: date('coverage_end'), status: text('status').notNull().default('queued'),
+}, t => [payerFK(t), primaryKey({columns:[t.workspaceId,t.billingId]}),index('billing_due').on(t.nextAt)]).enableRLS();
+export const billingMappings = pgTable('billing_mappings', {
+  ...payerKey(), accountId: text('account_id').notNull(),
+}, t => [payerFK(t),accountFK(t),primaryKey({columns:[t.workspaceId,t.accountId]})]).enableRLS();
+export const billingRuns = pgTable('billing_sync_runs', {
+  ...payerKey(), id: key(), trigger: text('trigger').notNull(), status: text('status').notNull().default('queued'),
+  start: date('start').notNull(), end: date('end').notNull(), credentialVersion: integer('credential_version').notNull(),
+  pages: integer('pages').notNull().default(0), cursor: text('cursor'), claim: text('claim'),
+  attempts: integer('attempts').notNull().default(0), error: text('error'), createdAt: created(),
+  heartbeat: timestamp('heartbeat',{withTimezone:true}).notNull().defaultNow(),
+}, t => [payerFK(t),unique('billing_run_key').on(t.workspaceId,t.billingId,t.id),
+  index('billing_queue').on(t.status,t.heartbeat), index('billing_history').on(t.workspaceId,t.billingId,t.createdAt),
+  uniqueIndex('billing_active').on(t.billingId).where(sql`status in ('queued','running')`)]).enableRLS();
+const runKey = () => ({...payerKey(), runId: text('run_id').notNull()});
+const runFK = (t: {workspaceId:TextKey;billingId:TextKey;runId:TextKey}) => foreignKey({
+  columns:[t.workspaceId,t.billingId,t.runId],foreignColumns:[billingRuns.workspaceId,billingRuns.billingId,billingRuns.id],
+});
+const measures = () => ({currency:denomination(), billed: money('billed').notNull(), effective: money('effective'), list: money('list')});
+export const costRecords = pgTable('cost_records', {
+  ...runKey(), ...measures(), sourceId: text('source_id').notNull(),
+  chargeStart: date('charge_start').notNull(), chargeEnd: date('charge_end').notNull(),
+  periodStart: date('period_start').notNull(), periodEnd: date('period_end').notNull(),
+  category: text('category').$type<CostLine['category']>().notNull(), estimated: boolean('estimated').notNull(),
+  service: text('service').notNull(), project: text('project'), region: text('region'), resource: text('resource'),
+  environment: text('environment'), tags: jsonb('tags').$type<Record<string,string>>().notNull(),
+  quantity: money('quantity'), unit: text('unit'), invoiceId: text('invoice_id'), commitmentId: text('commitment_id'),
+}, t => [runFK(t),primaryKey({columns:[t.runId,t.sourceId]}),
+  index('billing_cost_dates').on(t.workspaceId,t.chargeStart,t.billingId,t.runId),
+  index('billing_services').on(t.workspaceId,t.service,t.chargeStart)]).enableRLS();
+// Each published day selects exactly one complete immutable revision.
+export const billingDaily = pgTable('billing_daily', {
+  ...runKey(), ...measures(), day: date('day').notNull(), estimated: boolean('estimated').notNull(),
+}, t => [runFK(t), primaryKey({columns:[t.workspaceId,t.billingId,t.day]})]).enableRLS();
+export const billingSettings = pgTable('billing_settings', {
+  workspaceId: workspaceKey().primaryKey(), currency: denomination(),
+}).enableRLS();
+export const exchangeRates = pgTable('exchange_rates', {
+  workspaceId: workspaceKey(), date: date('date').notNull(), source: text('source').$type<Currency>().notNull(),
+  target: text('target').$type<Currency>().notNull(), rate: money('rate').notNull(),
+  provenance: text('provenance').notNull(), createdAt: created(),
+}, t => [primaryKey({columns:[t.workspaceId,t.date,t.source,t.target]})]).enableRLS();
+export const budgets = pgTable('budgets', {
+  workspaceId: workspaceKey(), id: key(), name:text('name').notNull(), currency:denomination(),
+  limit:money('limit').notNull(), scope:text('scope').$type<BudgetInput['scope']>().notNull(),
+  target:text('target'), targetAccount:text('target_account'), start:date('start'), end:date('end'), thresholds:jsonb('thresholds').$type<number[]>().notNull(),
+  createdAt:created(),
+}, t => [unique('budget_owner').on(t.workspaceId,t.id),
+  foreignKey({columns:[t.workspaceId,t.targetAccount],foreignColumns:[billingAccounts.workspaceId,billingAccounts.id]})]).enableRLS();
+const evaluationKey = () => ({workspaceId:workspaceKey(),budgetId:text('budget_id').notNull(),
+  start:date('start').notNull(),end:date('end').notNull(),spent:money('spent'),createdAt:created()});
+const budgetFK = (t:{workspaceId:TextKey;budgetId:TextKey}) => foreignKey({
+  columns:[t.workspaceId,t.budgetId],foreignColumns:[budgets.workspaceId,budgets.id],
+});
+export const budgetEvaluations = pgTable('budget_evaluations',{
+  ...evaluationKey(),id:serial('id').primaryKey(),reason:text('reason'),estimated:boolean('estimated').notNull(),
+},t=>[budgetFK(t),index('budget_history').on(t.workspaceId,t.budgetId,t.id)]).enableRLS();
+export const budgetAlerts = pgTable('budget_alerts',{
+  ...evaluationKey(),id:key(),threshold:integer('threshold').notNull(),delivery:text('delivery').notNull().default('delivered'),
+  readAt:timestamp('read_at',{withTimezone:true}),
+},t=>[budgetFK(t),unique('budget_once').on(t.workspaceId,t.budgetId,t.start,t.threshold)]).enableRLS();
+
+// Reserved financial entities. No import, delivery or recommendation is enabled by these tables.
+export const billingInvoices = pgTable('billing_invoices',{
+  ...payerKey(), externalId:text('external_id').notNull(),currency:denomination(),total:money('total').notNull(),
+  start:date('start').notNull(),end:date('end').notNull(),finalized:boolean('finalized').notNull(),
+},t=>[payerFK(t),primaryKey({columns:[t.billingId,t.externalId]})]).enableRLS();
+export const billingCredits = pgTable('billing_credits',{
+  ...payerKey(),externalId:text('external_id').notNull(),currency:denomination(),balance:money('balance'),
+  expires:date('expires'),kind:text('kind').notNull(),source:text('source').notNull(),
+},t=>[payerFK(t),primaryKey({columns:[t.billingId,t.externalId]})]).enableRLS();
+const financialEntity = () => ({workspaceId:workspaceKey(),id:key(),createdAt:created()});
+export const costForecasts = pgTable('cost_forecasts',{...financialEntity(),currency:denomination(),
+  amount:money('amount').notNull(),method:text('method').notNull(),start:date('start').notNull(),end:date('end').notNull()}).enableRLS();
+export const costAnomalies = pgTable('cost_anomalies',{...financialEntity(),currency:denomination(),
+  delta:money('delta').notNull(),status:text('status').notNull(),day:date('day').notNull()}).enableRLS();
+export const recommendations = pgTable('cost_recommendations',{...financialEntity(),resource:text('resource').notNull(),
+  currency:denomination(),savings:money('savings'),evidence:jsonb('evidence').notNull(),status:text('status').notNull()}).enableRLS();
+export const allocationRules = pgTable('allocation_rules',{...financialEntity(),version:integer('version').notNull(),
+  rule:jsonb('rule').notNull(),name:text('name').notNull()},t=>[unique('allocation_version').on(t.workspaceId,t.name,t.version)]).enableRLS();
+export const notificationChannels = pgTable('notification_channels',{...financialEntity(),
+  kind:text('kind').notNull(),secretRef:text('secret_ref'),enabled:boolean('enabled').notNull().default(false)}).enableRLS();
+
 export const schema = {
+  billingAccounts,billingSources,billingMappings,billingRuns,billingDaily,costRecords,billingSettings,exchangeRates,
+  budgets,budgetEvaluations,budgetAlerts,billingInvoices,billingCredits,costForecasts,costAnomalies,
+  recommendations,allocationRules,notificationChannels,
   accountCredentialRefs, operationPolicies, resourceProtections, resourceDependencies, resourceOperations,
   operationEvents, operationAttempts, operationApprovals, resourceLocks, resourceSnapshots, operationOutbox,
   user,

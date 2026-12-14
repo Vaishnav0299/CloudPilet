@@ -1,6 +1,6 @@
 # CloudPilot
 
-CloudPilot is a self-hosted console for cloud inventory and simulated resource management. Each workspace owns its cloud accounts. A background worker discovers resources through each connection. Mock Cloud runs locally. Cloudflare requires hardened OpenBao.
+CloudPilot is a self-hosted console for cloud inventory, simulated resource management and mock billing. Each workspace owns its cloud accounts. A background worker discovers resources through each connection. Mock Cloud runs locally. Cloudflare requires hardened OpenBao.
 
 ## Start a fresh local workspace
 
@@ -24,6 +24,12 @@ To use a real account, follow the [OpenBao guide](docs/security/OPENBAO_HARDENIN
 This milestone enables **Mock Cloud simulations only**. Cloudflare stays read-only. Production protection is on by default. Provisioning and destructive operations are blocked.
 
 On a disposable installation with migration `0002` and the three hardened OpenBao roles, run `pnpm dev` and `pnpm operations` in separate shells with `CLOUDPILOT_USE_APPROLE=true`. See [setup](docs/SETUP.md#mock-management) for exact commands. Use **Management access** to issue an expiring mock grant, then **Compute → Inspect** to preview an action. Follow pending decisions in **Approval requests** and verified outcomes in **Operations history**.
+
+## Try FinOps
+
+Use a migrated local test database, Redis and the normal console. In another terminal run `pnpm billing`. Under **FinOps → Billing Accounts**, add a unique mock payer, choose USD or INR and optionally link several Mock Cloud connections. After synchronization, review **FinOps overview**, **Cost Explorer**, **Usage and Credits** and **Budgets**. All amounts come from synchronized simulation data. No provider token is needed.
+
+See [local setup](docs/SETUP.md#finops-simulator), [billing calculations](docs/finops/BILLING_MODEL.md) and [Phase 4 test evidence and rollback](docs/testing/PHASE_4_REPORT.md).
 
 ## Development
 

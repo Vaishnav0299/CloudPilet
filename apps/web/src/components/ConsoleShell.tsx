@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ChartNoAxesCombined, ChartColumn, Wallet, Receipt, Gauge, Coins, TrendingUp, Bell, Lightbulb, Tags, FileChartColumn,
   Server, HardDrive, Database, Globe, Boxes, Cable, History, ClipboardCheck, ShieldCheck, SlidersHorizontal, KeyRound,
   Activity,
   LayoutDashboard,
@@ -37,12 +38,19 @@ export const areas = {
   dns: 'Domains and DNS', applications: 'Applications',
 };
 export type ManagementSection = 'operations' | 'approvals' | 'protections' | 'policies' | 'access';
-export type NavSection = keyof typeof areas | ManagementSection | 'overview' | 'infrastructure' | 'settings' | 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
+export const finance = {
+  finops: 'FinOps overview', costs: 'Cost Explorer', payers: 'Billing Accounts', budgets: 'Budgets',
+  usage: 'Usage and Credits', forecasts: 'Forecasts', anomalies: 'Cost Anomalies', optimization: 'Optimization',
+  allocation: 'Cost Allocation', invoices: 'Invoices', reports: 'Reports',
+};
+export type FinanceSection = keyof typeof finance;
+export type NavSection = FinanceSection | keyof typeof areas | ManagementSection | 'overview' | 'infrastructure' | 'settings' | 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
   label: string;
-  group: 'Inventory' | 'Services' | 'Management' | 'Operations' | 'Workspace';
+  disabled?: boolean;
+  group: 'FinOps' | 'Inventory' | 'Services' | 'Management' | 'Operations' | 'Workspace';
   icon: typeof Layers;
 }> = [
   { id: 'overview', label: 'Overview', group: 'Inventory', icon: LayoutDashboard },
@@ -55,6 +63,17 @@ const NAV_ITEMS: Array<{
   { id: 'networking', label: areas.networking, group: 'Services', icon: Cable },
   { id: 'dns', label: areas.dns, group: 'Services', icon: Globe },
   { id: 'applications', label: areas.applications, group: 'Services', icon: Boxes },
+  { id: 'finops', label: finance.finops, group: 'FinOps', icon: ChartNoAxesCombined },
+  { id: 'costs', label: finance.costs, group: 'FinOps', icon: ChartColumn },
+  { id: 'payers', label: finance.payers, group: 'FinOps', icon: Wallet },
+  { id: 'budgets', label: finance.budgets, group: 'FinOps', icon: Gauge },
+  { id: 'usage', label: finance.usage, group: 'FinOps', icon: Coins },
+  { id: 'forecasts', label: finance.forecasts, group: 'FinOps', icon: TrendingUp, disabled: true },
+  { id: 'anomalies', label: finance.anomalies, group: 'FinOps', icon: Bell, disabled: true },
+  { id: 'optimization', label: finance.optimization, group: 'FinOps', icon: Lightbulb, disabled: true },
+  { id: 'allocation', label: finance.allocation, group: 'FinOps', icon: Tags, disabled: true },
+  { id: 'invoices', label: finance.invoices, group: 'FinOps', icon: Receipt, disabled: true },
+  { id: 'reports', label: finance.reports, group: 'FinOps', icon: FileChartColumn, disabled: true },
   { id: 'operations', label: 'Operations history', group: 'Operations', icon: History },
   { id: 'approvals', label: 'Approval requests', group: 'Operations', icon: ClipboardCheck },
   { id: 'protections', label: 'Resource protections', group: 'Operations', icon: ShieldCheck },
@@ -138,6 +157,7 @@ export function ConsoleShell({
       'Services',
       'Operations',
       'Management',
+      ...(activeWorkspace.role === 'viewer' ? [] : ['FinOps' as const]),
       'Workspace',
     ];
 
@@ -158,13 +178,14 @@ export function ConsoleShell({
                       type="button"
                       aria-current={active ? 'page' : undefined}
                       aria-label={isCollapsed ? item.label : undefined}
-                      title={isCollapsed ? item.label : undefined}
+                      disabled={item.disabled}
+                      title={item.disabled ? item.label + ' unavailable in this milestone' : isCollapsed ? item.label : undefined}
                       onClick={() => {
                         onSelectSection(item.id);
                         onAfterNavigate?.();
                       }}
                       className={cn(
-                        'flex min-h-11 md:min-h-8 w-full items-center gap-2.5 rounded-md border px-2.5 py-2 text-left text-sm transition-colors',
+                        'disabled:cursor-not-allowed disabled:opacity-50 flex min-h-11 md:min-h-8 w-full items-center gap-2.5 rounded-md border px-2.5 py-2 text-left text-sm transition-colors',
                         isCollapsed && 'justify-center px-0',
                         active
                           ? 'border-primary bg-accent font-semibold text-accent-foreground'

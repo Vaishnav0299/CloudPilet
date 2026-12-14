@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AuthScreen } from '@/components/AuthScreen';
-import { ConsoleShell, areas, type ManagementSection, type NavSection } from '@/components/ConsoleShell';
+import { ConsoleShell, areas, finance, type FinanceSection, type ManagementSection, type NavSection } from '@/components/ConsoleShell';
 import { ResourcesView } from '@/components/ResourcesView';
 import { ErrorPanel, LoadingPanel } from '@/components/StateViews';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { authClient, useSession } from '@/lib/auth-client';
 
+const FinOps = lazy(() => import('@/components/FinOps'));
 const Management = lazy(() => import('@/components/Management'));
 const CloudAccountsView = lazy(() => import('@/components/CloudAccountsView').then((m) => ({ default: m.CloudAccountsView })));
 const operations = () => import('@/components/OperationsViews');
@@ -262,6 +263,10 @@ function AuthenticatedConsole({
             onInventory={showInventory}
           />
         )}
+        {section in finance && (activeWorkspace.role === 'viewer'
+          ? <p>Cost access is restricted in this workspace.</p>
+          : <FinOps key={section} section={section as FinanceSection} workspaceId={activeWorkspace.id}
+              role={activeWorkspace.role} navigate={setSection} />)}
         {section === 'settings' && (
           <WorkspaceSettings workspace={activeWorkspace} theme={theme} onToggleTheme={onToggleTheme} />
         )}

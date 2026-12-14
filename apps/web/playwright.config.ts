@@ -5,6 +5,7 @@ const systemChrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe
 
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: './e2e/verify-stack.ts',
   timeout: 60_000,
   retries: 0,
   use: {

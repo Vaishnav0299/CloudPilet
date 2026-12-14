@@ -1,3 +1,4 @@
+import { createFinOpsRouter } from './routes/finops.js';
 import { createOperationsRouter } from './routes/operations.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from '@cloudpilot/db';
@@ -50,6 +51,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     const healthy = dbHealthy && secretsHealth.healthy && queueHealth.healthy;
     return c.json(
       {
+        ...(process.env.CLOUDPILOT_E2E_ID && c.req.header('x-cloudpilot-test') === process.env.CLOUDPILOT_E2E_ID
+          ? { testStack: true } : {}),
         status: healthy ? 'ok' : 'degraded',
         dependencies: {
           postgres: dbHealthy ? 'ok' : 'unavailable',
@@ -65,6 +68,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   app.all('/api/auth/*', (c) => deps.auth.handler(c.req.raw));
 
+  app.route('/api/workspaces/:workspaceId/finops', createFinOpsRouter(deps));
   app.route('/api/providers', createProvidersRouter(deps));
   app.route('/api/workspaces/:workspaceId/management', createOperationsRouter(deps));
   app.route('/api/workspaces', createWorkspacesRouter(deps));

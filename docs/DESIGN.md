@@ -62,3 +62,9 @@ Each inspector shows the account, state, region, synchronization time and metada
 Operations history polls for status, groups active, completed, failed and uncertain work and provides account, provider, date and resource filters. Review opens the stored configuration comparison and event timeline. Approval requests focus on pending decisions. Only queued and pending work has a cancel option. Unknown results offer a read-only reconciliation step.
 
 Management access issues scoped mock credentials without a token form. Policies configure workspace restrictions. Resource protections can be adjusted through the inspector. Server enforcement applies independently of visible controls. [Browser evidence](testing/PHASE_3_REPORT.md#browser-evidence)
+
+## FinOps
+
+Use the existing neutral panels, compact controls and teal accent. The FinOps group appears for roles with cost access. Five active views share reporting currency and simulation labels. Disabled milestones remain visible but cannot be opened. The overview pairs monthly summaries with a daily trend, a service breakdown and shared budget alerts. Negative amounts retain a minus sign.
+
+The explorer filters stored charges and shows original amounts next to reporting values. Coverage and missing data messages remain visible separately from reported estimates. Budget controls describe an advisory limit. Tables scroll inside their panels on narrow screens. See [browser evidence](testing/PHASE_4_REPORT.md#browser-evidence).

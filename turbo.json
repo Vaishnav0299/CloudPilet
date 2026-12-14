@@ -16,7 +16,7 @@
     },
     "dev": {
       "dependsOn": ["^build"],
-      "passThroughEnv": ["CLOUDPILOT_USE_APPROLE"],
+      "passThroughEnv": ["CLOUDPILOT_USE_APPROLE", "CLOUDPILOT_E2E_ID"],
       "cache": false,
       "persistent": true
     }

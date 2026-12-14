@@ -96,6 +96,27 @@ The second process uses `operations.env`. For an installed build with isolated p
 3. Open **Compute → Inspect → Stop server** on an active server. Preview and confirm the simulation. A single owner must have signed in within five minutes and must confirm again in **Approval requests**. For multiple members, use a different owner or admin.
 4. Review the events in **Operations history**. Inspect the stopped instance to simulate a start. The interrupted scenario lets you test reconciliation. [Operations guide](RESOURCE_ACTIONS.md)
 
+## FinOps simulator
+
+Use a disposable test configuration. Inspect `DATABASE_URL` and `DIRECT_DATABASE_URL` privately before migrating. Both must point at the intended local test database. The migrator prefers the direct URL. Do not use a hosted configuration for browser tests.
+
+```powershell
+pnpm install --frozen-lockfile
+docker compose up -d
+pnpm build
+pnpm db:migrate
+pnpm dev
+```
+
+In a second terminal at the repository root run `pnpm billing`. Use the same PostgreSQL and Redis configuration. Billing uses no inventory or operation credentials. The dedicated operations worker and hardened roles are required only for the separate management flow.
+
+1. Sign in as owner or admin. Optionally connect one or more Mock Cloud inventory accounts.
+2. Open **FinOps → Billing Accounts**. Use a unique synthetic payer ID, select its source currency, choose a refresh interval of 12–24 hours and select any associated mock accounts. Each connection can belong to one payer.
+3. Check the run history for success. Use **Sync now** to request another import. A queued run needs the separate billing worker. Stale and incomplete imports retain the last published charges.
+4. Open **FinOps overview** and **Cost Explorer**. For another reporting currency supply dated rates under **Billing Accounts**. Open **Budgets** to record advisory thresholds and see shared in-app alerts.
+
+See [billing permissions and capabilities](finops/PROVIDER_CAPABILITIES.md). For existing installations, review the [rollout and rollback notes](testing/PHASE_4_REPORT.md#rollback) before applying migrations.
+
 ## Operation and troubleshooting
 
 - Open [the Vite console](http://127.0.0.1:5173) and stay on one host while signing in. In development, the API accepts `localhost` and `127.0.0.1` on the same configured loopback port. For an invalid origin, check `WEB_ORIGIN`, `BETTER_AUTH_URL` and `VITE_API_URL`, then restart the services.
@@ -117,5 +138,7 @@ pnpm --filter @cloudpilot/web test:e2e
 ```
 
 To include the management flow, set `$env:TEST_MANAGEMENT = 'true'` in the test shell only when all three roles and both workers are running against disposable services. Use `PHASE3_EVIDENCE` for an optional absolute screenshot path. Run `pnpm --filter @cloudpilot/web test:e2e --workers=1`.
+
+For FinOps tests start a disposable API with a fresh value for `CLOUDPILOT_E2E_ID` and give the Playwright shell the same value. Use `$env:CLOUDPILOT_E2E_ID = [guid]::NewGuid().ToString()` before launching processes from a shared parent shell. If using separate shells, copy that test identifier between them. Use dedicated ports and set `PLAYWRIGHT_BASE_URL` to the test console. Start `pnpm billing`, set `$env:TEST_FINOPS = 'true'` and run `pnpm --filter @cloudpilot/web test:e2e --workers=1`. Playwright checks the disposable API identity through the console proxy before creating fixtures. Optionally set `PHASE4_EVIDENCE` to an absolute screenshot directory.
 
 The [CI workflow](../.github/workflows/ci.yml) shows the test services and commands for a clean runner. The OpenBao verification script restarts the hardened service. Run it only in an isolated environment or an authorized maintenance window.

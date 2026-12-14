@@ -73,6 +73,8 @@ jobs:
       REDIS_PORT: '6379'
       CLOUDPILOT_USE_APPROLE: 'true'
       TEST_MANAGEMENT: 'true'
+      TEST_FINOPS: 'true'
+      CLOUDPILOT_E2E_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}
       BETTER_AUTH_SECRET: ci-only-better-auth-secret-32chars
       BETTER_AUTH_URL: http://127.0.0.1:3001
       WEB_ORIGIN: http://127.0.0.1:5173
@@ -120,9 +122,11 @@ jobs:
           WORKER_PID=$!
           node apps/worker/dist/operations.js &
           OPS_PID=$!
+          node apps/worker/dist/billing.js &
+          BILLING_PID=$!
           pnpm --filter @cloudpilot/web dev &
           WEB_PID=$!
-          trap "kill $API_PID $WORKER_PID $OPS_PID $WEB_PID 2>/dev/null || true" EXIT
+          trap "kill $API_PID $WORKER_PID $OPS_PID $BILLING_PID $WEB_PID 2>/dev/null || true" EXIT
 
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:3001/health >/dev/null && curl -sf http://127.0.0.1:5173 >/dev/null; then

@@ -15,3 +15,4 @@ export {
   sql,
 } from 'drizzle-orm';
 export * from './operations.js';
+export * from './finops.js';
