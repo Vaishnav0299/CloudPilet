@@ -4,6 +4,7 @@ import {
   securityKinds,
   securityPolicy,
   type SecurityKind,
+  type SecurityAsset,
   type AssessmentScope,
   type Severity,
   type SecurityCheck,
@@ -13,7 +14,8 @@ import {
 } from '@cloudpilot/shared';
 
 const flag = z.boolean().optional();
-const number = z.number().int().min(-3650).max(36500).optional();
+const elapsedDays = z.number().int().min(0).max(36500);
+const remainingDays = z.number().int().min(-3650).max(36500);
 export const configuration = z
   .object({
     private: flag,
@@ -31,8 +33,8 @@ export const configuration = z
     mfa: flag,
     audited: flag,
     classified: flag,
-    ageDays: number,
-    expiresDays: number,
+    ageDays: elapsedDays.optional(),
+    expiresDays: remainingDays.optional(),
     documented: flag,
   })
   .strict();
@@ -53,9 +55,9 @@ export const identitySchema = z
     permissions: z.enum(['all_mock_actions', 'read_inventory']),
     privileged: z.boolean(),
     mfa: z.boolean().nullable(),
-    lastUsedDays: number.unwrap().nullable(),
-    ageDays: number.unwrap().nullable(),
-    expiresDays: number.unwrap().nullable(),
+    lastUsedDays: elapsedDays.nullable(),
+    ageDays: elapsedDays.nullable(),
+    expiresDays: remainingDays.nullable(),
   })
   .strict();
 export const securityReport = z
@@ -278,7 +280,7 @@ export function evaluateControl(
 ): SecurityCheck {
   const { kind, fields, discovery } = configurationResult.parse(input);
   const policy = securityPolicy.parse(rawPolicy);
-  const value = fields[rule.field] ?? null;
+  const value = discovery === 'complete' ? (fields[rule.field] ?? null) : null;
   const expected = rule.compare === 'minimum' ? policy.expiryDays : rule.compare === 'maximum' ? 90 : true;
   let state: SecurityCheck['state'];
   if (!rule.kinds.includes(kind) || (rule.gate && !policy[rule.gate])) state = 'not_applicable';
@@ -308,6 +310,30 @@ export function evaluateControl(
     evidence: { field: rule.field, value, expected },
   };
 }
+// Never advertise a current score for a previous inventory or a superseded rule version.
+export function coversSecurityScope(
+  assets: SecurityAsset[] | undefined,
+  results: {
+    resourceId: string | null;
+    kind: SecurityKind;
+    check: Pick<SecurityCheck, 'ruleId' | 'version'>;
+  }[],
+) {
+  if (!assets?.length) return false;
+  const expected = new Set<string>();
+  for (const asset of assets) {
+    const id = asset.kind === 'identity' ? null : asset.id;
+    for (const rule of securityRules) {
+      if (rule.kinds.includes(asset.kind))
+        expected.add(JSON.stringify([id, asset.kind, rule.id, rule.version]));
+    }
+  }
+  if (results.length !== expected.size) return false;
+  return results.every(({ resourceId, kind, check }) =>
+    expected.delete(JSON.stringify([resourceId, kind, check.ruleId, check.version])),
+  );
+}
+
 export function fingerprint(
   workspaceId: string,
   accountId: string,

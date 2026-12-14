@@ -177,11 +177,12 @@ pnpm security
 
 The development API and inventory worker read the local `.env` under Turbo. Confirm its database and cache settings match the security worker. The security worker accepts `SECURITY_DATABASE_URL` or an explicitly inherited `DATABASE_URL`. It skips dotenv and rejects inherited OpenBao credentials. Supply a restricted role and a clean process environment outside disposable development. No new service container or monitoring profile is required.
 
-1. Sign in, create a workspace and connect Mock Cloud with a synthetic token. Wait for six resources in inventory.
+1. Sign in, create a workspace and connect Mock Cloud with a synthetic token. Wait for a successful, complete inventory sync with six resources. A failed or partial sync must be corrected and retried before assessment.
 2. Under **Security Overview** choose the mixed fixture and select **Run assessment**. Check the simulation label, timestamps, coverage and notifications.
 3. Open **Security Findings**, filter by severity and expand a finding. Acknowledge it, request a time-limited exception or review remediation. A different owner or admin must decide any exception.
-4. In **Security Policies** change requirements or schedule the selected fixture every 1–168 hours. Zero disables scheduling. Run a new assessment after changing policy. Allow five seconds between new requests. The compliant fixture can demonstrate resolution. Returning to mixed demonstrates recurrence.
-5. **Credential Security** shows metadata only. **Compliance Controls** reports technical evidence for a custom framework. See [scope](security/PROVIDER_CAPABILITIES.md) and [rollback](testing/PHASE_6_REPORT.md#rollback).
+4. In **Security Policies**, set **Scheduled fixture** and an interval of 1–168 hours. Manual runs keep the saved fixture and next scheduled time. Zero disables scheduling. Run a new assessment after changing policy. Allow five seconds between new requests. The compliant fixture can demonstrate resolution. Returning to mixed demonstrates recurrence.
+5. In **Security Assessment History** choose **View controls** on a finished run. Compare its coverage with a later assessment. A failed collection can have no recorded evidence. If the overview is stale, verify inventory and policy, complete a successful sync and reassess.
+6. **Credential Security** shows metadata only. **Compliance Controls** reports technical evidence for a custom framework. See [scope](security/PROVIDER_CAPABILITIES.md) and [rollback](testing/PHASE_6_REPORT.md#rollback).
 
 For optional offline analysis, put an authorized vulnerability-only Trivy JSON report from this checkout, its dependencies or an approved image at `build/security/trivy.json` and run `pnpm security:report` after build. The file must be local, no larger than 2 MiB. The helper prints validated advisory fields. It never launches a scanner or modifies dependencies.
 
@@ -195,9 +196,11 @@ For optional offline analysis, put an authorized vulnerability-only Trivy JSON r
 ## Tests
 
 ```powershell
-pnpm exec turbo run lint check-types build test --concurrency=2 --force
+pnpm exec turbo run lint check-types build test --concurrency=1 --force
 pnpm --filter @cloudpilot/web exec playwright install chromium
 ```
+
+The API and worker suites each start embedded PostgreSQL databases. Their pnpm scripts cap Vitest at two workers. Run one Turbo task at a time on a 12 GB machine, then run the browser tests separately.
 
 All browser tests require a disposable stack. Verify database, cache, vault and ports before startup. Generate a fresh `$env:CLOUDPILOT_E2E_ID = [guid]::NewGuid().ToString()` and pass that value to both the disposable API and Playwright. Never set it on the regular development API. The preflight verifies the marker through the web proxy before creating records. The suite registers users and creates workspaces, credentials and inventory. It uses Mock Cloud and intercepted Cloudflare responses. No live cloud credentials are needed. Set `PLAYWRIGHT_BASE_URL` to the test console if its port differs from 5173. Set `CLOUDPILOT_SCREENSHOT_DIR` to an absolute directory to capture evidence.
 

@@ -23,10 +23,10 @@ The [rule catalog and evaluator](../../packages/provider-core/src/security.ts) a
 | AUDIT | Identity | Audit logging enabled | High |
 | ENVIRONMENT | Resources | Environment classified | Low |
 
-The worker evaluates only relevant kinds. Disabled requirements and mismatched kinds are not applicable. Incomplete, denied or unsupported discovery yields not evaluated. For a complete response a missing field yields unknown. A correctly typed value determines pass or fail. A transport failure does not invent control observations. The mock DNS resource has unsupported configuration. Expiration warnings default to 30 days and accept 1–90 days.
+The worker evaluates only relevant kinds. Disabled requirements and mismatched kinds are not applicable. Incomplete, denied or unsupported discovery yields not evaluated and discards the observed value even if one was supplied. Elapsed age and last-used days cannot be negative. Negative days remaining indicate expiration. For a complete response a missing field yields unknown. A correctly typed value determines pass or fail. A transport failure does not invent control observations. The mock DNS resource has unsupported configuration. Expiration warnings default to 30 days and accept 1–90 days.
 
 ## Scoring
 
 Weights are critical 10, high 7, medium 4, low 2 and informational 1. The score is the integer floor of 100 times the weight of passed checks divided by the total weight of passes and failures. Coverage is the integer floor of 100 times evaluated checks divided by applicable checks. Applicable includes unknown and unevaluated checks. Not-applicable checks are excluded. Exceptions, acknowledgements and false-positive labels never turn failures into passes.
 
-There is no score for missing evidence below 80% coverage, no evaluated weight, a failed or partial run, stale results, changed policy or credential revision, or a disconnected account. Results become stale after 24 hours. A 100 score describes the eligible subset only. Always inspect coverage and manual review requirements.
+There is no score for missing evidence below 80% coverage, no evaluated weight, a failed or partial run, stale results, changed policy or credential revision, a disconnected account, an incomplete inventory sync, or a mismatch between the inventory, active rule versions and recorded controls. Results become stale after 24 hours. A 100 score describes the eligible subset only. Always inspect coverage and manual review requirements.

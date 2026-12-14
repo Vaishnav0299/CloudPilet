@@ -1,6 +1,6 @@
 # Custom technical controls
 
-The active framework is **CloudPilot technical controls 1.0**. Each automated control maps to one versioned [security rule](RULE_ENGINE.md) using the prefix `CP1-` and its rule ID. For example, CP1-BACKUP records whether a supported compute or database configuration reports backup coverage. The result contains a technical status, evidence field, observed value, expected value, evaluation time and subject. The selected account's overview shows coverage. Findings and their time-bounded risk decisions are shown separately.
+The active framework is **CloudPilot technical controls 1.0**. Each automated control maps to one versioned [security rule](RULE_ENGINE.md) using the prefix `CP1-` and its rule ID. For example, CP1-BACKUP records whether a supported compute or database configuration reports backup coverage. The result contains a technical status, evidence field, observed value, expected value, evaluation time and subject. The selected account's overview shows coverage. Use **Security Assessment History → View controls** to review a specific run. Coverage includes all pages for that run. The historical view never substitutes an old score for the current account assessment. Findings and their time-bounded risk decisions are shown separately.
 
 The controls screen identifies ownership and access approvals and backup restore evidence as manual review responsibilities. Neither can be inferred from a configuration flag. No organization-level attestation, legal conclusion or compliance certificate is produced.
 

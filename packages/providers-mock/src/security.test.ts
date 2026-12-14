@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   securityRules,
+  coversSecurityScope,
   evaluateControl,
   fingerprint,
   securityReport,
@@ -39,6 +40,42 @@ describe('security evidence and rule contracts', () => {
       expect(state(r.compare === 'true' ? false : r.compare === 'minimum' ? 30 : 91)).toBe('failed');
       expect(evaluateControl(r, { ...target, fields: {} }, policy).state).toBe('unknown');
     }
+  });
+  it('rejects negative elapsed ages, allows expired credentials and hides denied evidence', () => {
+    const identity = { ...asset, kind: 'identity' as const };
+    const age = securityRules.find((x) => x.id === 'AGE')!;
+    const expiry = securityRules.find((x) => x.id === 'EXPIRY')!;
+    expect(() => evaluateControl(age, { ...identity, fields: { ageDays: -1 } }, policy)).toThrow();
+    expect(evaluateControl(expiry, { ...identity, fields: { expiresDays: -1 } }, policy).state).toBe(
+      'failed',
+    );
+    for (const discovery of ['partial', 'denied', 'unsupported'] as const) {
+      expect(evaluateControl(rule, { ...asset, discovery }, policy)).toMatchObject({
+        state: 'not_evaluated',
+        evidence: { value: null },
+      });
+    }
+  });
+  it('compares the current resource and rule versions against every stored control', () => {
+    const vm = { id: 'vm', kind: 'compute_instance' as const, externalId: 'fixture' };
+    const rows = securityRules
+      .filter((r) => r.kinds.includes(vm.kind))
+      .map((r) => ({
+        resourceId: vm.id,
+        kind: vm.kind,
+        check: { ruleId: r.id, version: r.version },
+      }));
+    expect(coversSecurityScope([vm], rows)).toBe(true);
+    expect(coversSecurityScope(undefined, rows)).toBe(false);
+    expect(coversSecurityScope([{ ...vm, id: 'other' }], rows)).toBe(false);
+    expect(coversSecurityScope([{ ...vm, kind: 'database' }], rows)).toBe(false);
+    expect(coversSecurityScope([vm], [rows[1]!, ...rows.slice(1)])).toBe(false);
+    expect(
+      coversSecurityScope(
+        [vm],
+        rows.map((r) => ({ ...r, check: { ...r.check, version: 2 } })),
+      ),
+    ).toBe(false);
   });
   it('uses versioned stable fingerprints scoped to account, workspace and resource', () => {
     const hash = fingerprint('w', 'a', 'r', check);

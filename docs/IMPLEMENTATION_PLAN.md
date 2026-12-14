@@ -25,6 +25,8 @@ The [verification report](testing/PHASE_2_REPORT.md) separates local integration
 
 ## Provider capability matrix
 
+The table covers inventory. For other features see [security](security/PROVIDER_CAPABILITIES.md), [billing](finops/PROVIDER_CAPABILITIES.md) and [monitoring](monitoring/PROVIDER_CAPABILITIES.md). All real provider security adapters remain incomplete.
+
 | Milestone | Provider     | Access and inventory                                                                                            | Availability              |
 | --------- | ------------ | --------------------------------------------------------------------------------------------------------------- | ------------------------- |
 | 1         | Mock Cloud   | Simulator, compute, database, storage, networking, DNS                                                          | Test only                 |
@@ -70,6 +72,6 @@ Next, run the change through pull-request CI and rehearse the full deployment in
 
 ## Phase 6 security foundation
 
-[Security checklist](PHASE_6_CHECKLIST.md) and [implementation report](testing/PHASE_6_REPORT.md) cover the initial simulated assessment workflow. Both Phase 5 GitHub jobs passed. The [hosted migration incident](testing/PHASE_6_REPORT.md#hosted-migration-incident) changes the earlier deployment assumptions for 0002–0004. Keep 0005 local until the database owner completes a review and explicitly authorizes deployment.
+[Security checklist](PHASE_6_CHECKLIST.md) and [implementation report](testing/PHASE_6_REPORT.md) cover the initial simulated assessment workflow. Both Phase 5 jobs and both [Phase 6 foundation CI jobs](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49281226223) passed. The acceptance revision adds inventory validation, historical control review and independent scheduling. It needs its own reviewed commit and CI run. The [hosted migration incident](testing/PHASE_6_REPORT.md#hosted-migration-incident) changes the earlier deployment assumptions for 0002–0004. Keep 0005 local until the database owner completes a review and explicitly authorizes deployment.
 
 Next, prioritize review of the database incident, access grants and restore evidence. Complete PR verification. Verify the missing operations role separately. Only after inventory acceptance, document Cloudflare read permissions, scopes, quotas and fixture behavior and review an opt-in read-only adapter. The earlier inventory, management, billing and monitoring backlog remains open. Automatic remediation and autonomous scanning stay out of scope.

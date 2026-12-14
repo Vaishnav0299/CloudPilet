@@ -14,9 +14,52 @@ The original operations AppRole remains missing and backup restoration for the o
 
 ## Review and release status
 
-On 14 December 2026 the local checkout began on a clean `main`. Starting and ending HEAD are both `25545ac3cfb45bed1f5414907c78e16c1724dda7`. Local origin/main and GitHub main agreed at the gate. The [Phase 5 GitHub Actions run](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49225171679) completed successfully for both the lint, typecheck, build and test job and the Playwright job. Changes here are local and uncommitted. Phase 6 has no remote CI result. Release remains blocked pending the incident review and independent approvals.
+The original Phase 5 gate began on `25545ac3cfb45bed1f5414907c78e16c1724dda7`. The [Phase 5 GitHub Actions run](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49225171679) completed successfully for both the lint, typecheck, build and test job and the Playwright job. The foundation subsequently landed at [80a19e1](https://github.com/Vaishnav0299/CloudPilot/commit/80a19e1085194bf91e9d6ff79e291145298e24e4). Both jobs of [Phase 6 CI run 49281226223](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49281226223) passed.
+
+On 14 December 2026 the acceptance review began on a clean `main` at `80a19e1085194bf91e9d6ff79e291145298e24e4`, matching local `origin/main`. The changes for review are on local branch `review/phase-6-acceptance`. Ending HEAD is the same SHA. The remote results cover the existing commits only. The review changes still require a commit and fresh CI. The database incident and release dependencies remain open.
+
+## Acceptance review
+
+- Reused migration 0005 and the six existing screens, registry, assessment engine and worker. No schema, dependency version, workflow or persistent OpenBao configuration changed during review.
+- The worker now blocks incomplete inventory at claim and publication. The overview matches active resource IDs, kinds and rule versions before publishing a score. Unknown and unevaluated observations cannot advance the last verified finding timestamp. Incomplete collection cannot supply observed values. Elapsed days must be nonnegative while negative days remaining represent expiry.
+- Manual runs preserve the scheduled scenario and due time. Only scheduled requests advance the due time. The UI exposes a separate scheduled fixture selector.
+- History now supports paginated control evidence per run. Coverage spans the full run, including unknown and unevaluated controls. A failed attempt with no evidence has unknown coverage. Historical runs never provide a replacement current score.
+
+The clean starting commit passed all 36 Turbo tasks uncached, including 136 Vitest cases. During development, the new schedule test reproduced a six-second change in the deadline against the previous compiled database package. The fix preserves the deadline on manual requests. A parallel rebuild then hit the existing 10-second API setup timeout while initializing embedded databases. The API and worker test scripts now limit Vitest to two workers each. The serial Turbo run retains all test cases and original timeouts.
+
+The review used dedicated memory-backed PostgreSQL 17 and Redis 7 on loopback ports 15446 and 16393, a separate TLS OpenBao instance on 18216 and fresh runtime role files. The database check verified Docker project labels, published loopback ports, database name and PostgreSQL user before applying the repository migrations twice. The harness used a literal loopback connection without loading the checkout environment. The journal contained six migrations and all eight security tables had RLS enabled. OpenBao role separation, root denial, worker write denial, management purge, restart, controlled unseal and persistence passed on the disposable instance. No hosted queries or changes to the original vault were part of this review.
 
 The audit covered the Phase 1 baseline in the implementation plan, the Phase 2–5 reports and backlog, authentication, workspace membership, redaction, operations, secret references and role policies. There was no separate Phase 1 report. The rollback checkpoint contains 219 tracked files copied and verified by SHA-256 under ignored `build/phase6-base`. It contains source files only. It cannot recover hosted data.
+
+### Review regression results
+
+The final local command was `pnpm exec turbo run lint check-types build test --concurrency=1 --force --output-logs=errors-only` with Node.js 24.12.0 and pnpm 10.0.0. All 36 tasks passed in 2m41.813s with zero cache hits. The API and worker packages use one to two Vitest workers. CI continues to target Node.js 22.
+
+| Check | Local acceptance revision |
+| --- | --- |
+| ESLint | 9 packages passed |
+| TypeScript | 9 packages passed |
+| Production build | 9 packages passed |
+| Vitest | 142 passed across 9 packages, zero failures or skips |
+| Playwright | 6/6 passed in 1.7 minutes, one worker with no retries |
+
+The Vitest totals are API 18, web 3, worker 59, database 2, provider core 4, Cloudflare 11, Mock Cloud 29, secrets 7 and shared 9. Six new cases cover inventory changes and isolation of history, incomplete syncs before claim, partial sync at publication, independent scheduling, timestamp validation and denied evidence, and rule and resource version matching. The previous finding preservation test now also checks evaluation timestamps.
+
+### Full application and restore
+
+The guarded browser run used loopback ports 13053 for Hono and 15185 for Vite, matching random test identifiers, the five separate workers and all four feature flags. It checked console onboarding and RBAC, intercepted Cloudflare onboarding, FinOps, management approvals and recovery, monitoring and the expanded security workflow. The six [screenshots](#browser-evidence) were refreshed from this run. The history screenshot deliberately shows a simulated collection failure alongside the earlier successful assessment.
+
+The security flow acknowledged a notification and finding, revised the policy, configured a 24-hour denied fixture and ran a manual compliant assessment. The scheduled fixture and due time remained unchanged. After disabling the schedule, a manual failure withheld the score. The prior mixed run still showed 94% coverage on pages one and two. The failed attempt showed no control results. A 375-pixel viewport check passed.
+
+The starting database had 58 public tables, 35 with RLS, zero workspaces and zero assessments. The final synthetic dump was restored into another database in the same disposable PostgreSQL container. Source and restore produced these counts.
+
+| Workspaces | Runs | Controls | Findings | Events | Migration records | Security tables with RLS |
+| --- | --- | --- | --- | --- | --- | --- |
+| 6 | 3 | 68 | 19 | 40 | 6 | 8 |
+
+The mixed and compliant runs succeeded. The failure fixture failed as expected. Both databases had zero findings missing simulation labels and zero hits in the check and finding JSON for the fixture token prefix, OpenBao paths or the tested secret field names. These checks cover the specified markers. With SELECT granted and RLS bypass disabled, a temporary role on the restore read zero rows in all eight security tables. The transaction was rolled back and the role was confirmed absent.
+
+During the browser run the security worker used 126.95 MiB of working set and had accumulated 1.86 CPU seconds. A separate Docker sample measured PostgreSQL at 85.23 MiB and 0.48% CPU, Redis at 4.35 MiB and 0.44%, and TLS OpenBao at 28.88 MiB and 0.84%. These individual samples do not establish capacity or peak usage.
 
 ## What changed
 
@@ -26,11 +69,11 @@ The audit covered the Phase 1 baseline in the implementation plan, the Phase 2�
 - The console includes six pages, scoped filters, in-app notices and versioned [custom technical controls](../security/COMPLIANCE.md). The [credential view](../security/CREDENTIAL_LIFECYCLE.md) separates local connection metadata from simulated IAM roles. [Remediation](../security/REMEDIATION.md) supports advice and eligible preview requests. Management still owns confirmations, prerequisites and approvals.
 - The optional local Trivy report reader validates a limited set of advisory fields. Only parser fixtures were tested. No scanner ran or updated dependencies.
 
-## Database verification
+## Foundation database verification
 
 [0005_security_foundation.sql](../../packages/db/drizzle/0005_security_foundation.sql) adds security_rules, security_sources, security_runs, security_control_results, security_findings, security_finding_events, security_policies and security_exceptions. Composite foreign keys bind dependent records to their workspace and account. Unique indexes bound open exceptions and active assessments. Previous migrations and snapshots were preserved.
 
-All 0005 checks used isolated PostgreSQL 17 on loopback port 15436. The test harness fixed the host, port and allowed databases. The fresh path and upgrade from 0004 each reached six journal rows and 58 public tables. The upgrade preserved the five existing synthetic workspaces. A repeat migration kept the same journal length. All eight new tables had RLS enabled with no browser policies.
+The original 0005 checks used isolated PostgreSQL 17 on loopback port 15436. The test harness fixed the host, port and allowed databases. The fresh path and upgrade from 0004 each reached six journal rows and 58 public tables. The upgrade preserved the five existing synthetic workspaces. A repeat migration kept the same journal length. All eight new tables had RLS enabled with no browser policies.
 
 After the browser tests, a custom-format dump was restored to a new database inside that same container. Counts matched across source and restore.
 
@@ -63,7 +106,7 @@ The default mixed scenario evaluated six inventory resources plus the mock ident
 
 Coverage is the floor of 100 × 32 ÷ 34. Weighted passes total 55 and weighted failures total 137, giving the floor of 100 × 55 ÷ 192. The UI withheld a stale score after policy revision. A new compliant fixture produced 100/100 on eligible checks and resolved prior failures. Unsupported controls remain visible. None of these figures measures a real cloud account or establishes compliance.
 
-## Regression and security verification
+## Foundation regression and security verification
 
 | Check | Phase 5 baseline | Phase 6 working tree |
 | --- | --- | --- |
@@ -85,7 +128,7 @@ The browser suite used a matching disposable stack ID, PostgreSQL, Redis on port
 
 [Overview](screenshots/security-overview.png) · [Findings](screenshots/security-findings.png) · [Assessment history](screenshots/security-history.png) · [Policies](screenshots/security-policy.png) · [Compliance controls](screenshots/security-controls.png) · [Credential security](screenshots/security-credentials.png)
 
-## Resource use
+## Foundation resource use
 
 These are individual samples during the one-worker browser suite on Windows. The Node security process used 55.38 MiB of working set and had accumulated 2.83 CPU seconds. The container readings below came from a separate Docker stats sample. They do not measure peaks or the entire machine.
 
@@ -103,6 +146,8 @@ Follow [the local setup guide](../SETUP.md#security-assessments) for explicit sh
 
 ## Rollback
 
+To roll back only the acceptance changes, use a separate build of `80a19e1085194bf91e9d6ff79e291145298e24e4`. Both versions use the same database schema. This restores the previous limitations around stale results and manual scheduling. Keep the security worker stopped until those risks have been reviewed. For a full rollback to Phase 5 follow the procedure below.
+
 1. On a local test deployment, disable assessment schedules by setting the interval to zero. Let active work finish. Stop the security process and the Phase 6 API and web processes. Retain the database, queues and volumes.
 2. Preserve the working tree. In a separate checkout of `25545ac3cfb45bed1f5414907c78e16c1724dda7`, verify the source against the checkpoint where available, install the frozen lockfile and build. The previous CLI lacks the new migration guard. Do not run it against a hosted database.
 3. Keep the additive 0005 schema and journal intact. Validate the previous API, console and workers on an isolated copy before switching back. Confirm sign-in, workspace isolation, inventory and the applicable previous flows. Do not enable the security worker on a database lacking 0005.
@@ -114,7 +159,41 @@ Security assessment is available only for synchronized Mock Cloud scopes of 1–
 
 First review the hosted incident with the database owner. Confirm backup recoverability, role grants and the original vault dependencies. Run the working tree through pull-request CI and review the migration plan before deployment. After acceptance, prioritize an opt-in read-only Cloudflare security adapter with documented permissions, bounded calls, fixtures and separate live approval. See the [provider matrix](../security/PROVIDER_CAPABILITIES.md) for the deferred integrations.
 
-## Files changed
+## Acceptance review files
+
+The revision changes 30 tracked files relative to `80a19e1`. The screenshots are listed under [browser evidence](#browser-evidence). There are no new migrations. Review the staged patch with `git diff --cached --check` and `git diff --cached --stat`. The existing workflow runs on a pull request targeting main. A branch push by itself does not trigger the pull request workflow.
+
+### Source, tests and test runner settings
+
+- `apps/api/package.json`
+- `apps/api/src/routes/security.ts`
+- `apps/api/src/security.test.ts`
+- `apps/web/e2e/security.spec.ts`
+- `apps/web/src/components/Security.tsx`
+- `apps/worker/package.json`
+- `apps/worker/src/security-processor.test.ts`
+- `apps/worker/src/security-processor.ts`
+- `packages/db/src/security.ts`
+- `packages/provider-core/src/security.ts`
+- `packages/providers-mock/src/security.test.ts`
+
+### Documentation
+
+- `README.md`
+- `docs/ARCHITECTURE.md`
+- `docs/DESIGN.md`
+- `docs/IMPLEMENTATION_PLAN.md`
+- `docs/PHASE_6_CHECKLIST.md`
+- `docs/SETUP.md`
+- `docs/providers/CLOUDFLARE.md`
+- `docs/security/ARCHITECTURE.md`
+- `docs/security/COMPLIANCE.md`
+- `docs/security/FINDINGS.md`
+- `docs/security/PROVIDER_CAPABILITIES.md`
+- `docs/security/RULE_ENGINE.md`
+- `docs/testing/PHASE_6_REPORT.md`
+
+## Foundation files changed
 
 The working tree began clean. This list excludes ignored build output, test harness files and local configuration.
 

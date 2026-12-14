@@ -13,4 +13,12 @@
 - [x] Verify migration 0005 on fresh and upgraded disposable PostgreSQL, compare a restored dump, test restricted reads and preserve earlier migration files.
 - [x] Verify scheduling, identity checks, findings, exception review, notifications and advisory proposals.
 - [x] Exercise console and API isolation, run regression tests and record limitations.
+
+## Acceptance review at 80a19e1
+
+- [x] Verify a clean foundation checkout and both successful [foundation CI jobs](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49281226223).
+- [x] Recheck the disposable vault roles and persistence, migrate the isolated database twice and confirm no migration changes.
+- [x] Pass all 36 uncached tasks, including 142 Vitest cases with constrained test parallelism.
+- [x] Verify stale score suppression, incomplete discovery, independent scheduling and whole-run coverage across history pages.
+- [x] Pass six guarded Playwright flows, refresh [browser evidence](testing/PHASE_6_REPORT.md#browser-evidence) and verify isolated restore counts, RLS denial and evidence markers.
 - [ ] Obtain separate review of hosted database state, original vault backup and operations role, new CI and any future live adapter. No live assessments are authorized.

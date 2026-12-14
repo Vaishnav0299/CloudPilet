@@ -14,7 +14,7 @@
     "billing": "tsx src/billing.ts",
     "operations": "tsx src/operations.ts",
     "start": "node dist/index.js",
-    "test": "vitest run"
+    "test": "vitest run --maxWorkers=2 --minWorkers=1"
   },
   "dependencies": {
     "@cloudpilot/db": "workspace:*",

@@ -4,6 +4,10 @@ import {
   securityRuns,
   securityFindings,
   securityEvents,
+  securityControls,
+  securitySources,
+  securityPolicies,
+  eq,
   securityRulesTable,
   resourceOperations,
   cloudAccounts,
@@ -153,43 +157,39 @@ describe('security scope', () => {
       { kind: 'identity', id: 'identity', discovery: 'complete', fields: { mfa: false } },
       defaultSecurityPolicy,
     );
-    const { securitySources, securityPolicies } = await import('@cloudpilot/db');
     await db.insert(securitySources).values({ workspaceId: ws, accountId }).onConflictDoNothing();
     await db
       .insert(securityPolicies)
       .values({ workspaceId: ws, policy: defaultSecurityPolicy, version: 1 })
       .onConflictDoNothing();
-    await db
-      .insert(securityRuns)
-      .values({
-        id: runId,
-        workspaceId: ws,
-        accountId,
-        trigger: 'manual',
-        state: 'succeeded',
-        scenario: 'mixed',
-        policyVersion: 1,
-        revision: 1,
-      });
+    await db.insert(securityRuns).values({
+      id: runId,
+      workspaceId: ws,
+      accountId,
+      trigger: 'manual',
+      state: 'succeeded',
+      scenario: 'mixed',
+      policyVersion: 1,
+      revision: 1,
+    });
     await db
       .insert(securityRulesTable)
-      .values({ id: rule.id, title: rule.title, version: 1, control: rule.control });
-    await db
-      .insert(securityFindings)
-      .values({
-        workspaceId: ws,
-        accountId,
-        runId,
-        id: findingId,
-        kind: 'identity',
-        fingerprint: randomUUID(),
-        check,
-        ruleId: rule.id,
-        ruleVersion: 1,
-        severity: 'high',
-        lastDetected: new Date(),
-        evaluatedAt: new Date(),
-      });
+      .values({ id: rule.id, title: rule.title, version: 1, control: rule.control })
+      .onConflictDoNothing();
+    await db.insert(securityFindings).values({
+      workspaceId: ws,
+      accountId,
+      runId,
+      id: findingId,
+      kind: 'identity',
+      fingerprint: randomUUID(),
+      check,
+      ruleId: rule.id,
+      ruleVersion: 1,
+      severity: 'high',
+      lastDetected: new Date(),
+      evaluatedAt: new Date(),
+    });
     const res = await call(path('exceptions'), { findingId, days: 1, reason: 'temporary_migration' });
     expect(res.status).toBe(201);
     const decision = 'exceptions/' + ((await res.json()) as { id: string }).id + '/decision';
@@ -215,23 +215,22 @@ describe('security scope', () => {
       notice = randomUUID();
     await db
       .insert(securityRulesTable)
-      .values({ id: rule.id, title: rule.title, version: rule.version, control: rule.control });
+      .values({ id: rule.id, title: rule.title, version: rule.version, control: rule.control })
+      .onConflictDoNothing();
     const scope = { workspaceId: ws, accountId: cloudAccountId, runId };
-    await db
-      .insert(securityFindings)
-      .values({
-        ...scope,
-        id: findingId,
-        resourceId,
-        kind: 'compute_instance',
-        fingerprint: randomUUID(),
-        check,
-        ruleId: rule.id,
-        ruleVersion: 1,
-        severity: 'high',
-        lastDetected: new Date(),
-        evaluatedAt: new Date(),
-      });
+    await db.insert(securityFindings).values({
+      ...scope,
+      id: findingId,
+      resourceId,
+      kind: 'compute_instance',
+      fingerprint: randomUUID(),
+      check,
+      ruleId: rule.id,
+      ruleVersion: 1,
+      severity: 'high',
+      lastDetected: new Date(),
+      evaluatedAt: new Date(),
+    });
     await db
       .insert(securityEvents)
       .values({ ...scope, id: notice, notify: true, findingId, event: 'detected', dedup: randomUUID() });
@@ -267,5 +266,102 @@ describe('security scope', () => {
     expect((await call(path('notifications/' + notice + '/read'), {}, operator)).status).toBe(200);
     expect((await call(path('notifications/' + notice + '/read'), {})).status).toBe(404);
     expect(await (await call(path('findings'))).text()).not.toMatch(/test-private|secretRef|openbao:/);
+  });
+  it('withholds the current score after scope drift but retains tenant-scoped historical coverage', async () => {
+    const accountId = randomUUID();
+    const resource = randomUUID();
+    const scope = { workspaceId: other, accountId };
+    const runId = randomUUID();
+    const apiPath = (part: string) => path(part + '?accountId=' + accountId, other);
+    const overview = async () => (await call(apiPath('overview'))).json();
+    await db.insert(cloudAccounts).values({
+      workspaceId: other,
+      id: accountId,
+      providerId: 'mock',
+      displayName: 'History',
+      externalAccountId: 'fixture-history',
+      secretRef: 'hidden',
+      lastSyncStatus: 'succeeded',
+      lastSyncedAt: new Date(),
+      capabilities: await new MockCloudProvider().detectCapabilities(),
+    });
+    await db.insert(cloudResources).values({
+      workspaceId: other,
+      cloudAccountId: accountId,
+      providerId: 'mock',
+      id: resource,
+      externalId: 'vm-history',
+      kind: 'compute_instance',
+      name: 'History VM',
+      region: 'local',
+      status: 'active',
+    });
+    await db.insert(securitySources).values(scope);
+    await db
+      .insert(securityPolicies)
+      .values({ workspaceId: other, version: 1, policy: defaultSecurityPolicy });
+    await db.insert(securityRuns).values({
+      ...scope,
+      id: runId,
+      trigger: 'manual',
+      state: 'succeeded',
+      scenario: 'compliant',
+      policyVersion: 1,
+      revision: 1,
+      finishedAt: new Date(),
+    });
+    await db
+      .insert(securityRulesTable)
+      .values(securityRules.map(({ id, title, control, version }) => ({ id, title, control, version })))
+      .onConflictDoNothing();
+    const assets = [
+      { id: resource, kind: 'compute_instance' as const, externalId: 'vm-history' },
+      { id: 'identity', kind: 'identity' as const, externalId: 'identity' },
+    ];
+    const report = await new MockCloudProvider().security.assess(
+      {
+        ...scope,
+        assets,
+        scenario: 'compliant',
+      },
+      new AbortController().signal,
+    );
+    const rows = report.assets.flatMap((asset) =>
+      securityRules
+        .filter((rule) => rule.kinds.includes(asset.kind))
+        .map((rule) => ({
+          ...scope,
+          runId,
+          resourceId: asset.kind === 'identity' ? null : asset.id,
+          kind: asset.kind,
+          ruleId: rule.id,
+          ruleVersion: rule.version,
+          fingerprint: randomUUID(),
+          evaluatedAt: new Date(),
+          check: evaluateControl(rule, asset, defaultSecurityPolicy),
+        })),
+    );
+    await db.insert(securityControls).values(rows);
+    expect(await overview()).toMatchObject({ stale: false, summary: { score: 100 } });
+    await db
+      .update(cloudAccounts)
+      .set({ lastErrorCode: 'PARTIAL_SYNC' })
+      .where(eq(cloudAccounts.id, accountId));
+    expect(await overview()).toMatchObject({ stale: true, summary: { score: null } });
+    await db.update(cloudAccounts).set({ lastErrorCode: null }).where(eq(cloudAccounts.id, accountId));
+    await db.update(cloudResources).set({ kind: 'database' }).where(eq(cloudResources.id, resource));
+    expect(await overview()).toMatchObject({ stale: true, summary: { score: null } });
+    const query = 'controls?accountId=' + accountId + '&runId=' + runId + '&size=1';
+    const history = await (await call(path(query, other))).json();
+    expect(history).toMatchObject({ summary: { coverage: 100, evaluated: rows.length, score: null } });
+    expect((history as { items: unknown[] }).items).toHaveLength(1);
+    expect(await (await call(path(query))).json()).toMatchObject({
+      items: [],
+      summary: { applicable: 0, coverage: null },
+    });
+    expect(await (await call(path(query.replace(accountId, cloudAccountId), other))).json()).toMatchObject({
+      items: [],
+      summary: { applicable: 0 },
+    });
   });
 });
