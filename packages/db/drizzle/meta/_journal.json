@@ -29,6 +29,13 @@
       "when": 1797191396063,
       "tag": "0003_finops_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797225580429,
+      "tag": "0004_observability_foundation",
+      "breakpoints": true
     }
   ]
 }

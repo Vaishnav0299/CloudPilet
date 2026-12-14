@@ -54,10 +54,60 @@ services:
       timeout: 5s
       retries: 10
 
+  exporter:
+    profiles: [monitoring]
+    image: node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+    command: ["node", "/bridge.mjs"]
+    user: node
+    read_only: true
+    networks: [metrics_private]
+    volumes:
+      - ./infra/monitoring/exporter.mjs:/bridge.mjs:ro
+      - ./build/monitoring:/snapshots:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9200/metrics"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    depends_on:
+      exporter:
+        condition: service_healthy
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-24h}
+      - --storage.tsdb.retention.size=256MB
+      - --query.max-samples=100000
+      - --query.max-concurrency=2
+      - --query.timeout=5s
+    networks: [metrics_private]
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    tmpfs: ["/prometheus:uid=65534,gid=65534,size=320m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 4
+
 volumes:
   cloudpilot_pgdata:
   cloudpilot_redisdata:
 
 networks:
+  metrics_private:
+    internal: true
   cloudpilot_internal:
     driver: bridge

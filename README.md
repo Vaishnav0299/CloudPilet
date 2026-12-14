@@ -1,6 +1,6 @@
 # CloudPilot
 
-CloudPilot is a self-hosted console for cloud inventory, simulated resource management and mock billing. Each workspace owns its cloud accounts. A background worker discovers resources through each connection. Mock Cloud runs locally. Cloudflare requires hardened OpenBao.
+CloudPilot is a self-hosted console for cloud inventory, simulated resource management, mock billing and monitoring. Each workspace owns its cloud accounts. A background worker discovers resources through each connection. Mock Cloud runs locally. Cloudflare requires hardened OpenBao.
 
 ## Start a fresh local workspace
 
@@ -30,6 +30,12 @@ On a disposable installation with migration `0002` and the three hardened OpenBa
 Use a migrated local test database, Redis and the normal console. In another terminal run `pnpm billing`. Under **FinOps → Billing Accounts**, add a unique mock payer, choose USD or INR and optionally link several Mock Cloud connections. After synchronization, review **FinOps overview**, **Cost Explorer**, **Usage and Credits** and **Budgets**. All amounts come from synchronized simulation data. No provider token is needed.
 
 See [local setup](docs/SETUP.md#finops-simulator), [billing calculations](docs/finops/BILLING_MODEL.md) and [Phase 4 test evidence and rollback](docs/testing/PHASE_4_REPORT.md).
+
+## Try monitoring
+
+On a local installation migrated through `0004`, set `MONITORING_ENABLED=true` before starting `pnpm dev`. In another terminal run `pnpm monitoring`. Sync a Mock Cloud account, open **Resource Monitoring**, choose a compute instance and select **Start monitoring**. Use **Alert Rules** to add a high CPU rule. Change the simulated scenario in **Monitoring Settings**, then follow firing and recovery in **Alerts**.
+
+The seven monitoring views use workspace data stored in PostgreSQL. The optional [private Prometheus profile](docs/monitoring/PROMETHEUS.md) collects only installation metrics. HTTP checks require operator-approved origins. See [setup](docs/SETUP.md#monitoring), [capabilities](docs/monitoring/PROVIDER_CAPABILITIES.md) and [test results and rollback](docs/testing/PHASE_5_REPORT.md). Existing installations should review [migration readiness](docs/testing/PHASE_4_1_READINESS.md) first.
 
 ## Development
 

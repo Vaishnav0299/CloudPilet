@@ -19,6 +19,11 @@ flowchart LR
   Ops -->|Management AppRole| Bao
   Ops -->|Simulated actions only| MockAdapter
   Worker -->|CloudProviderAdapter| MockAdapter["packages/providers-mock"]
+  Monitor["Monitoring worker"] -->|ID-only deliveries| Redis
+  Monitor -->|Claims, samples and alerts| Pg
+  Monitor -->|Simulated readings| MockAdapter
+  Monitor -->|Restricted HEAD| Origin["Approved origin"]
+  Prom["Optional private Prometheus"] -->|Static scrape| Bridge["Aggregate service snapshots"]
   Worker -->|CloudProviderAdapter| CfAdapter["packages/providers-cloudflare (Read-Only API v4)"]
 ```
 
@@ -88,3 +93,7 @@ The [FinOps service](finops/ARCHITECTURE.md) has its own payer identity, queue a
 ## Local boundaries
 
 Docker publishes PostgreSQL 5433, Redis 6379, test OpenBao 8200 and TLS OpenBao 8202 on loopback only. The Vite console on port 5173 proxies API calls and health checks to port 3001. The [setup guide](SETUP.md) covers the local origin alias and isolated test services.
+
+## Monitoring boundary
+
+The [monitoring worker](monitoring/ARCHITECTURE.md) runs separately from inventory, billing and operations. It needs PostgreSQL and Redis. The API authorizes workspace reads, refreshes and administration separately and watches for overdue work. PostgreSQL stores a bounded history and alert transitions. In-app delivery shares the existing notification channel and audit log. The optional Docker profile scrapes fixed process totals from a private, read-only bridge. No tenant data passes through Prometheus. See [network restrictions](monitoring/UPTIME.md) and the [deployment guide](monitoring/PROMETHEUS.md).

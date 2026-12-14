@@ -52,3 +52,18 @@ See the [audit and implementation checklist](PHASE_3_CHECKLIST.md), [provider ac
 ## Phase 4 billing foundation
 
 The [implementation checklist](PHASE_4_CHECKLIST.md) and [verification report](testing/PHASE_4_REPORT.md) cover the first FinOps milestone. Only the local simulator is enabled. Review the [capability matrix](finops/PROVIDER_CAPABILITIES.md) before each subsequent adapter. AWS billing comes first, then DigitalOcean and Cloudflare. Paid access, live tests, delivery integrations and exports require separate authorization and acceptance. Infrastructure permissions remain independent.
+
+## Unfinished work at the Phase 5 boundary
+
+- **Phase 2** — Live Cloudflare inventory acceptance and integrations for Supabase, AWS, DigitalOcean, Azure, Google Cloud, Vercel, Oracle Cloud and Hetzner remain open.
+- **Phase 3** — Real Cloudflare DNS, AWS and DigitalOcean compute, storage and database management, networking and provisioning remain disabled.
+- **Phase 4** — AWS, DigitalOcean, Cloudflare and subsequent real billing adapters, dedicated billing credential policies, forecasting, anomaly detection, optimization, allocation, invoice imports, financial exports and outbound notifications remain open. Before any real adapter, require an explicit provider assertion for confirmed zero-charge periods. A missing partition cannot stand for zero. The existing mock source still requires full daily coverage.
+- **Later observability** — Defer Loki, Tempo, Mimir, full OpenTelemetry pipelines, Kubernetes and large-scale retention. No live provider testing or automatic infrastructure response is enabled.
+
+[Stabilization and migration readiness](testing/PHASE_4_1_READINESS.md) records the verified baseline and isolated service boundary.
+
+## Phase 5 observability
+
+The [checklist](PHASE_5_CHECKLIST.md) and [verification report](testing/PHASE_5_REPORT.md) cover simulated compute measurements, approved HTTP checks, in-app alert transitions and private process monitoring. These capabilities do not enable a new live provider. Retain the existing provider and FinOps gates above.
+
+Next, run the change through pull-request CI and rehearse the full deployment in a separately approved staging environment. Confirm backup recovery, review permissions and approve specific uptime destinations before external testing. Leave live adapter work for a separate scope.

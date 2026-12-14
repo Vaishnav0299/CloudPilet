@@ -3,6 +3,7 @@ export const WORKSPACE_ROLES = ['owner', 'admin', 'operator', 'viewer'] as const
 export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
 
 export const PERMISSIONS = [
+  'monitor:read', 'monitor:refresh', 'monitor:manage',
   'cost:read', 'invoice:read', 'billing:manage', 'budget:manage', 'notification:manage',
   'finance:import', 'finance:export', 'optimization:review',
   'operation:read', 'operation:request', 'operation:approve', 'operation:manage',
@@ -26,6 +27,7 @@ export type Permission = (typeof PERMISSIONS)[number];
 export const ROLE_PERMISSIONS: Record<WorkspaceRole, ReadonlySet<Permission>> = {
   owner: new Set<Permission>(PERMISSIONS),
   admin: new Set<Permission>([
+    'monitor:read', 'monitor:refresh', 'monitor:manage',
     'cost:read', 'invoice:read', 'billing:manage', 'budget:manage', 'notification:manage', 'optimization:review',
     'operation:read', 'operation:request', 'operation:approve', 'operation:manage',
     'workspace:read',
@@ -42,6 +44,7 @@ export const ROLE_PERMISSIONS: Record<WorkspaceRole, ReadonlySet<Permission>> = 
     'audit_log:read',
   ]),
   operator: new Set<Permission>([
+    'monitor:read', 'monitor:refresh',
     'cost:read',
     'operation:read', 'operation:request',
     'workspace:read',
@@ -53,6 +56,7 @@ export const ROLE_PERMISSIONS: Record<WorkspaceRole, ReadonlySet<Permission>> = 
     'sync_run:read',
   ]),
   viewer: new Set<Permission>([
+    'monitor:read',
     'operation:read',
     'workspace:read',
     'cloud_account:read',

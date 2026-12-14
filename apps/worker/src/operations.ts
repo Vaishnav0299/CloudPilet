@@ -1,3 +1,4 @@
+import { observeWorker } from './telemetry.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from 'dotenv';
@@ -32,6 +33,7 @@ async function start() {
     try { await processOperation(job.data, { db, store, registry }); }
     catch { throw new Error('Operation processing failed'); }
   }, { concurrency: env.WORKER_CONCURRENCY, connection });
+  const stopMetrics = observeWorker('operations', worker, queue);
   const unavailable = () => console.error('Operation queue unavailable');
   connection.on('error', unavailable);
   queue.on('error', unavailable);
@@ -51,6 +53,7 @@ async function start() {
   const shutdown = async () => {
     clearInterval(timer);
     await scanning;
+    stopMetrics();
     await worker.close();
     await queue.close();
     await connection.quit();

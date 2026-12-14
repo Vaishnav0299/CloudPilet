@@ -117,6 +117,32 @@ In a second terminal at the repository root run `pnpm billing`. Use the same Pos
 
 See [billing permissions and capabilities](finops/PROVIDER_CAPABILITIES.md). For existing installations, review the [rollout and rollback notes](testing/PHASE_4_REPORT.md#rollback) before applying migrations.
 
+## Monitoring
+
+Use a **fresh disposable checkout or an approved installation**. Check both `DATABASE_URL` and `DIRECT_DATABASE_URL` privately. The direct URL takes precedence for migrations, while the applications use the regular URL. Do not run a migrator against an unapproved hosted target. Read [migration readiness](testing/PHASE_4_1_READINESS.md) and confirm a protected backup before any upgrade. The script applies every pending migration, including 0002 and 0003 on older installations.
+
+For a new local environment, use the example configuration with PostgreSQL on 5433, Redis on 6379 and development OpenBao for mock accounts. Leave existing local environments and keys intact. On the verified empty target, start the core stack, build and apply migrations. Confirm `0004_observability_foundation.sql` is included.
+
+```powershell
+docker compose up -d
+pnpm build
+pnpm db:migrate
+```
+
+Set the following in the local root `.env` for the API and workers. Leave the origins empty unless a deployment operator has authorized specific endpoints.
+
+```dotenv
+MONITORING_ENABLED=true
+MONITORING_RETENTION_DAYS=7
+MONITORING_UPTIME_ORIGINS={}
+PROMETHEUS_RETENTION=24h
+```
+
+1. Run `pnpm dev` and `pnpm monitoring` in separate shells. The API and monitoring worker must share the database and Redis instance. The flag enables service snapshots and the independent API watcher for worker failure and queue rules. Starting the worker explicitly enables collection.
+2. As owner or admin, sync a Mock Cloud connection in **Cloud Accounts**. In **Resource Monitoring** select a compute instance, choose the normal scenario and start monitoring. Confirm a simulated sample in **Monitoring Overview** and view history in **Infrastructure Metrics**. Queued work needs the separate monitoring process.
+3. In **Alert Rules** select High CPU, 90% and one consecutive check. Switch to high in **Monitoring Settings**. Verify a firing notice in **Alerts**. Return to normal for a recovery notice. Configuration changes trigger another run after the minimum five-second gap. **Collect now** is also available to operators.
+4. Follow [approved uptime setup](monitoring/UPTIME.md) for endpoint checks. The [private Prometheus profile](monitoring/PROMETHEUS.md) is optional. To stop collection, pause targets, then stop the monitoring process. See [rollback](testing/PHASE_5_REPORT.md#rollback).
+
 ## Operation and troubleshooting
 
 - Open [the Vite console](http://127.0.0.1:5173) and stay on one host while signing in. In development, the API accepts `localhost` and `127.0.0.1` on the same configured loopback port. For an invalid origin, check `WEB_ORIGIN`, `BETTER_AUTH_URL` and `VITE_API_URL`, then restart the services.
@@ -131,7 +157,7 @@ pnpm exec turbo run lint check-types build test --concurrency=2 --force
 pnpm --filter @cloudpilot/web exec playwright install chromium
 ```
 
-Run the following against a running disposable stack only. The suite registers users and creates workspaces, credentials and inventory. It uses Mock Cloud and intercepted Cloudflare responses. No live cloud credentials are needed. Set `PLAYWRIGHT_BASE_URL` to the test console if its port differs from 5173. Set `CLOUDPILOT_SCREENSHOT_DIR` to an absolute directory to capture evidence.
+All browser tests require a disposable stack. Verify database, cache, vault and ports before startup. Generate a fresh `$env:CLOUDPILOT_E2E_ID = [guid]::NewGuid().ToString()` and pass that value to both the disposable API and Playwright. Never set it on the regular development API. The preflight verifies the marker through the web proxy before creating records. The suite registers users and creates workspaces, credentials and inventory. It uses Mock Cloud and intercepted Cloudflare responses. No live cloud credentials are needed. Set `PLAYWRIGHT_BASE_URL` to the test console if its port differs from 5173. Set `CLOUDPILOT_SCREENSHOT_DIR` to an absolute directory to capture evidence.
 
 ```powershell
 pnpm --filter @cloudpilot/web test:e2e
@@ -139,6 +165,8 @@ pnpm --filter @cloudpilot/web test:e2e
 
 To include the management flow, set `$env:TEST_MANAGEMENT = 'true'` in the test shell only when all three roles and both workers are running against disposable services. Use `PHASE3_EVIDENCE` for an optional absolute screenshot path. Run `pnpm --filter @cloudpilot/web test:e2e --workers=1`.
 
-For FinOps tests start a disposable API with a fresh value for `CLOUDPILOT_E2E_ID` and give the Playwright shell the same value. Use `$env:CLOUDPILOT_E2E_ID = [guid]::NewGuid().ToString()` before launching processes from a shared parent shell. If using separate shells, copy that test identifier between them. Use dedicated ports and set `PLAYWRIGHT_BASE_URL` to the test console. Start `pnpm billing`, set `$env:TEST_FINOPS = 'true'` and run `pnpm --filter @cloudpilot/web test:e2e --workers=1`. Playwright checks the disposable API identity through the console proxy before creating fixtures. Optionally set `PHASE4_EVIDENCE` to an absolute screenshot directory.
+For FinOps tests use the same marker, start `pnpm billing` and set `$env:TEST_FINOPS = 'true'`. Optionally set `PHASE4_EVIDENCE` to an absolute screenshot directory.
+
+For the monitoring test set `$env:TEST_MONITORING = 'true'` on the disposable API, monitoring worker and Playwright, with the same test identifier. Start `pnpm monitoring` and use `pnpm --filter @cloudpilot/web test:e2e --workers=1`. The flag selects a reserved simulated HTTP origin. Optionally set `PHASE5_EVIDENCE` to an absolute screenshot directory. Remove test-only variables when leaving the disposable shell.
 
 The [CI workflow](../.github/workflows/ci.yml) shows the test services and commands for a clean runner. The OpenBao verification script restarts the hardened service. Run it only in an isolated environment or an authorized maintenance window.

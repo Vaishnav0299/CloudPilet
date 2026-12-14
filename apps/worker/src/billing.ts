@@ -1,3 +1,4 @@
+import { observeWorker } from './telemetry.js';
 import { config } from 'dotenv';
 import { fileURLToPath } from 'node:url';
 import { Queue, Worker } from 'bullmq';
@@ -29,6 +30,7 @@ const worker = new Worker(
   },
   { connection, concurrency: 3 },
 );
+const stopMetrics = observeWorker('billing', worker, queue);
 const unavailable = () => console.error('Billing queue unavailable');
 queue.on('error', unavailable);
 worker.on('error', unavailable);
@@ -48,6 +50,7 @@ console.log('Billing worker listening on billing-sync');
 async function shutdown() {
   clearInterval(timer);
   await scanning;
+  stopMetrics();
   await worker.close();
   await queue.close();
   await pool.end();

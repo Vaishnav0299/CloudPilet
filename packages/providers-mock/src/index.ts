@@ -1,3 +1,4 @@
+import {mockMonitoring} from './monitoring.js';
 import { mockBilling } from './billing.js';
 import { mockManagement } from './management.js';
 import { createHash } from 'node:crypto';
@@ -38,7 +39,7 @@ export type MockCredentials = z.infer<typeof mockCredentialSchema>;
 const MOCK_CAPABILITIES: ProviderCapabilities = {
   resources: true,
   billing: true,
-  metrics: false,
+  metrics: true,
   regions: true,
   pagination: true,
   readOnlyVerified: true,
@@ -136,6 +137,7 @@ function deriveExternalAccountId(token: string, environment: string): string {
 
 export class MockCloudProvider implements CloudProviderAdapter {
   readonly providerId = 'mock' as const;
+  readonly monitoring = mockMonitoring;
   readonly billing = mockBilling;
   readonly management = mockManagement;
   readonly displayName = 'Mock Cloud';

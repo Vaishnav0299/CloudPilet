@@ -1,3 +1,4 @@
+import { observeWorker } from './telemetry.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadEnv } from 'dotenv';
@@ -97,6 +98,7 @@ async function main() {
     },
   );
 
+  const stopMetrics = observeWorker('inventory', worker, schedulerQueue);
   worker.on('completed', (job, result) => {
     console.log(`[worker] Sync job ${job.id} completed:`, result);
   });
@@ -110,6 +112,7 @@ async function main() {
   const shutdown = async () => {
     clearInterval(schedulerTimer);
     await scan;
+    stopMetrics();
     await worker.close();
     await schedulerQueue.close();
     await connection.quit();

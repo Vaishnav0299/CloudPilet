@@ -1,3 +1,4 @@
+import { observeApi } from './telemetry.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadEnv } from 'dotenv';
@@ -60,6 +61,7 @@ async function main() {
     config,
   });
 
+  const stopMetrics = observeApi(db, secretStore, syncQueue);
   const server = serve(
     {
       fetch: app.fetch,
@@ -72,6 +74,7 @@ async function main() {
   );
 
   const shutdown = async () => {
+    stopMetrics();
     server.close();
     await syncQueue.close();
     await pool.end();

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import {
+  acknowledgeInApp,
   and,
   billingAccounts,
   billingMappings,
@@ -321,12 +322,7 @@ export function createFinOpsRouter(deps: AppDeps) {
     await input(c, z.object({}).strict());
     const id = c.req.param('id');
     await write(c, async (tx) => {
-      const updated = await tx
-        .update(budgetAlerts)
-        .set({ readAt: new Date() })
-        .where(and(eq(budgetAlerts.workspaceId, ws(c)), eq(budgetAlerts.id, id), isNull(budgetAlerts.readAt)))
-        .returning();
-      if (!updated.length) return reject('Alert unavailable', 404);
+      if (!(await acknowledgeInApp(tx, ws(c), id, 'budget'))) return reject('Alert unavailable', 404);
       await audit(tx, c, 'alert_read', id);
     });
     return c.json({ ok: true });

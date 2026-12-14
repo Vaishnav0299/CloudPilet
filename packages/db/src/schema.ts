@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type {
-  BudgetInput, CostLine, Currency, ActionName, ActionParams, OperationPreview, OperationState, OperationPolicy, Protection,
+  AlertState, Observation, Scenario, RuleKind, BudgetInput, CostLine, Currency, ActionName, ActionParams, OperationPreview, OperationState, OperationPolicy, Protection,
   CloudAccountStatus,
   CloudResourceKind,
   CloudResourceStatus,
@@ -476,7 +476,67 @@ export const allocationRules = pgTable('allocation_rules',{...financialEntity(),
 export const notificationChannels = pgTable('notification_channels',{...financialEntity(),
   kind:text('kind').notNull(),secretRef:text('secret_ref'),enabled:boolean('enabled').notNull().default(false)}).enableRLS();
 
+
+// Monitoring sources carry the versioned metric definitions. A collection row holds one bounded sample.
+export const monitoringSources=pgTable('monitoring_sources',{
+  workspaceId:workspaceKey(),kind:text('kind').notNull(),
+  definitions:jsonb('definitions').$type<Record<string,{name:string;unit:string}>>().notNull(),
+},t=>[primaryKey({columns:[t.workspaceId,t.kind]})]).enableRLS();
+const instant=(name:string)=>timestamp(name,{withTimezone:true});
+export const monitoringTargets=pgTable('monitoring_targets',{
+  ...financialEntity(), kind:text('kind').$type<'mock'|'http'>().notNull(),
+  accountId:text('account_id'),resourceId:text('resource_id'), externalResource:text('external_resource'), externalAccount:text('external_account'),
+  label:text('label').notNull(),interval:integer('interval_seconds').notNull(),scenario:text('scenario').$type<Scenario>().default('normal').notNull(),
+  enabled:boolean('enabled').default(true).notNull(),revision:integer('revision').notNull().default(1),
+  nextAt:instant('next_at').notNull().defaultNow(),lastRequest:instant('last_request'),lastSample:instant('last_sample'),
+  status:text('status').notNull().default('missing'),failures:integer('failures').notNull().default(0),
+},t=>[unique('monitor_target_key').on(t.workspaceId,t.id),resourceFK(t),
+  foreignKey({columns:[t.workspaceId,t.kind],foreignColumns:[monitoringSources.workspaceId,monitoringSources.kind]}),
+  unique('monitor_one_resource').on(t.workspaceId,t.resourceId),index('monitor_due').on(t.enabled,t.nextAt)]).enableRLS();
+const monitorKey=()=>({workspaceId:workspaceKey(),targetId:text('target_id').notNull()});
+const targetFK=(t:{workspaceId:TextKey;targetId:TextKey})=>foreignKey({
+  columns:[t.workspaceId,t.targetId],foreignColumns:[monitoringTargets.workspaceId,monitoringTargets.id]
+}).onDelete('cascade');
+export const monitoringRuns=pgTable('monitoring_runs',{
+  ...monitorKey(),id:key(),createdAt:created(),revision:integer('revision').notNull(),state:text('state').notNull().default('queued'),
+  claim:text('claim'),attempts:integer('attempts').notNull().default(0),heartbeat:instant('heartbeat').notNull().defaultNow(),
+  observedAt:instant('observed_at'),sample:jsonb('sample').$type<Observation>(),duration:integer('duration_ms'),
+},t=>[targetFK(t),unique('monitor_run_key').on(t.workspaceId,t.targetId,t.id),
+  unique('monitor_sample_time').on(t.workspaceId,t.targetId,t.observedAt),
+  uniqueIndex('monitor_active').on(t.targetId).where(sql`state in ('queued','running')`),
+  index('monitor_history').on(t.workspaceId,t.targetId,t.createdAt),index('monitor_work').on(t.state,t.heartbeat)]).enableRLS();
+export const uptimeMonitors=pgTable('uptime_monitors',{
+  ...monitorKey(),origin:text('origin').notNull(),timeout:integer('timeout_ms').notNull(),expected:integer('expected').notNull(),
+},t=>[targetFK(t),primaryKey({columns:[t.workspaceId,t.targetId]}),unique('monitor_origin').on(t.workspaceId,t.origin)]).enableRLS();
+export const uptimeResults=pgTable('uptime_check_results',{
+  ...monitorKey(),runId:text('run_id').primaryKey(),code:integer('code'),latency:integer('latency_ms'),
+  available:boolean('available').notNull(),recovered:boolean('recovered').notNull(),createdAt:created(),
+},t=>[foreignKey({columns:[t.workspaceId,t.targetId,t.runId],
+  foreignColumns:[monitoringRuns.workspaceId,monitoringRuns.targetId,monitoringRuns.id]}).onDelete('cascade')]).enableRLS();
+export const alertRules=pgTable('monitoring_alert_rules',{
+  ...monitorKey(),id:key(),kind:text('kind').$type<RuleKind>().notNull(),threshold:integer('threshold').notNull(),
+  consecutive:integer('consecutive').notNull(),createdAt:created(),
+},t=>[targetFK(t),unique('monitor_rule_key').on(t.workspaceId,t.id),
+  unique('monitor_target_rule').on(t.targetId,t.kind)]).enableRLS();
+const alertKey=()=>({workspaceId:workspaceKey(),ruleId:text('rule_id').notNull()});
+const ruleFK=(t:{workspaceId:TextKey;ruleId:TextKey})=>foreignKey({
+  columns:[t.workspaceId,t.ruleId],foreignColumns:[alertRules.workspaceId,alertRules.id],
+}).onDelete('cascade');
+export const alertInstances=pgTable('monitoring_alert_instances',{
+  ...alertKey(),state:text('state').$type<AlertState>().notNull(),breaches:integer('breaches').notNull(),
+  lastEvent:text('last_event').notNull(),updatedAt:instant('updated_at').notNull(),episode:integer('episode').notNull(),
+},t=>[ruleFK(t),primaryKey({columns:[t.workspaceId,t.ruleId]})]).enableRLS();
+export const monitoringNotifications=pgTable('monitoring_notifications',{
+  ...alertKey(),id:key(),episode:integer('episode').notNull(),event:text('event').notNull(),createdAt:created(),
+  delivery:text('delivery').notNull().default('delivered'),readAt:instant('read_at'),
+},t=>[ruleFK(t),unique('monitor_event_once').on(t.ruleId,t.episode,t.event),
+  index('monitor_feed').on(t.workspaceId,t.createdAt)]).enableRLS();
+export const maintenanceWindows=pgTable('maintenance_windows',{
+  ...monitorKey(),start:instant('start').notNull(),end:instant('end').notNull(),
+},t=>[targetFK(t),primaryKey({columns:[t.workspaceId,t.targetId]})]).enableRLS();
+
 export const schema = {
+  monitoringSources,monitoringTargets,monitoringRuns,uptimeMonitors,uptimeResults,alertRules,alertInstances,monitoringNotifications,maintenanceWindows,
   billingAccounts,billingSources,billingMappings,billingRuns,billingDaily,costRecords,billingSettings,exchangeRates,
   budgets,budgetEvaluations,budgetAlerts,billingInvoices,billingCredits,costForecasts,costAnomalies,
   recommendations,allocationRules,notificationChannels,

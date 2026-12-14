@@ -68,3 +68,11 @@ Management access issues scoped mock credentials without a token form. Policies 
 Use the existing neutral panels, compact controls and teal accent. The FinOps group appears for roles with cost access. Five active views share reporting currency and simulation labels. Disabled milestones remain visible but cannot be opened. The overview pairs monthly summaries with a daily trend, a service breakdown and shared budget alerts. Negative amounts retain a minus sign.
 
 The explorer filters stored charges and shows original amounts next to reporting values. Coverage and missing data messages remain visible separately from reported estimates. Budget controls describe an advisory limit. Tables scroll inside their panels on narrow screens. See [browser evidence](testing/PHASE_4_REPORT.md#browser-evidence).
+
+## Monitoring views
+
+The existing console navigation adds a Monitoring group. Monitoring Overview summarizes current health and firing counts. Infrastructure Metrics and Resource Monitoring share provider, account, target and time-range controls. The resource view also distinguishes unsupported inventory from disconnected or permission-denied accounts. Uptime shows authorized endpoints, response codes, check history and recovery.
+
+Every mock card names its simulated source. Unknown measurements display “No data” or a dash. A measured zero remains visible. The chart pairs each run with a value in the adjacent accessible table. The most recent sample and the requested history range are identified separately. Narrow screens keep the table within its own scroll region.
+
+Alerts shows incident state and shared in-app read status. Alert Rules configures conditions and consecutive checks. Monitoring Settings controls scheduling, scenarios, expectations and temporary maintenance. Workspace changes reset the selected monitor. Role-based actions are enforced by the API. See [browser evidence](testing/PHASE_5_REPORT.md#browser-evidence).

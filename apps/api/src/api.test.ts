@@ -378,9 +378,15 @@ describe('CloudPilot API integration', () => {
     expect(blockedCfRes.status).toBe(503);
   });
 
-  it('supports Cloudflare onboarding, validation, credential rotation reconnect, resource filtering, and disconnect under hardened secrets', async () => {
-    const cfDbSetup = await createTestDatabase();
-    try {
+  describe('Cloudflare fixture', () => {
+    let cfDbSetup: Awaited<ReturnType<typeof createTestDatabase>>;
+    // Migration and WASM initialization belong to the fixture, outside the request test's deadline.
+    beforeAll(async () => {
+      cfDbSetup = await createTestDatabase();
+    }, 30000);
+    afterAll(async () => { await cfDbSetup?.close(); });
+
+    it('supports Cloudflare onboarding, validation, credential rotation reconnect, resource filtering, and disconnect under hardened secrets', async () => {
       class HardenedTestSecretStore extends InMemorySecretStore {
         override async getRealProviderReadiness(): Promise<RealProviderReadiness> {
           return {
@@ -638,8 +644,6 @@ describe('CloudPilot API integration', () => {
       expect(delRes.status).toBe(200);
       await expect(hardenedStore.getSecret(persisted[0]!.secretRef)).rejects.toThrow();
       expect(await cfDbSetup.db.select().from(cloudResources)).toHaveLength(0);
-    } finally {
-      await cfDbSetup.close();
-    }
+    });
   });
 });

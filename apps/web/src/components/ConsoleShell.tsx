@@ -44,13 +44,23 @@ export const finance = {
   allocation: 'Cost Allocation', invoices: 'Invoices', reports: 'Reports',
 };
 export type FinanceSection = keyof typeof finance;
-export type NavSection = FinanceSection | keyof typeof areas | ManagementSection | 'overview' | 'infrastructure' | 'settings' | 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
+export const monitoring = {
+  monitoring: 'Monitoring Overview',
+  measurements: 'Infrastructure Metrics',
+  monitored: 'Resource Monitoring',
+  uptime: 'Uptime',
+  alerts: 'Alerts',
+  rules: 'Alert Rules',
+  monitorSettings: 'Monitoring Settings',
+};
+export type MonitoringSection = keyof typeof monitoring;
+export type NavSection = MonitoringSection | FinanceSection | keyof typeof areas | ManagementSection | 'overview' | 'infrastructure' | 'settings' | 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
   label: string;
   disabled?: boolean;
-  group: 'FinOps' | 'Inventory' | 'Services' | 'Management' | 'Operations' | 'Workspace';
+  group: 'Monitoring' | 'FinOps' | 'Inventory' | 'Services' | 'Management' | 'Operations' | 'Workspace';
   icon: typeof Layers;
 }> = [
   { id: 'overview', label: 'Overview', group: 'Inventory', icon: LayoutDashboard },
@@ -63,6 +73,13 @@ const NAV_ITEMS: Array<{
   { id: 'networking', label: areas.networking, group: 'Services', icon: Cable },
   { id: 'dns', label: areas.dns, group: 'Services', icon: Globe },
   { id: 'applications', label: areas.applications, group: 'Services', icon: Boxes },
+  { id: 'monitoring', label: monitoring.monitoring, group: 'Monitoring', icon: Activity },
+  { id: 'measurements', label: monitoring.measurements, group: 'Monitoring', icon: ChartColumn },
+  { id: 'monitored', label: monitoring.monitored, group: 'Monitoring', icon: Server },
+  { id: 'uptime', label: monitoring.uptime, group: 'Monitoring', icon: Globe },
+  { id: 'alerts', label: monitoring.alerts, group: 'Monitoring', icon: Bell },
+  { id: 'rules', label: monitoring.rules, group: 'Monitoring', icon: ClipboardCheck },
+  { id: 'monitorSettings', label: monitoring.monitorSettings, group: 'Monitoring', icon: SlidersHorizontal },
   { id: 'finops', label: finance.finops, group: 'FinOps', icon: ChartNoAxesCombined },
   { id: 'costs', label: finance.costs, group: 'FinOps', icon: ChartColumn },
   { id: 'payers', label: finance.payers, group: 'FinOps', icon: Wallet },
@@ -155,6 +172,7 @@ export function ConsoleShell({
     const groups: Array<(typeof NAV_ITEMS)[number]['group']> = [
       'Inventory',
       'Services',
+      'Monitoring',
       'Operations',
       'Management',
       ...(activeWorkspace.role === 'viewer' ? [] : ['FinOps' as const]),

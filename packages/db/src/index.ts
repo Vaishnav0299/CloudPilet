@@ -16,3 +16,5 @@ export {
 } from 'drizzle-orm';
 export * from './operations.js';
 export * from './finops.js';
+export * from './monitoring.js';
+export * from './telemetry.js';
