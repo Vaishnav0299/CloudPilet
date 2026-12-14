@@ -34,30 +34,28 @@ describe('security assessment processor', () => {
       accountId = randomUUID(),
       resourceId = randomUUID();
     await db.insert(workspaces).values({ id: workspaceId, name: 'Test', slug: workspaceId });
-    await db
-      .insert(cloudAccounts)
-      .values({
-        workspaceId,
-        id: accountId,
-        externalAccountId: 'account',
-        providerId: 'mock',
-        displayName: 'Sandbox',
-        secretRef: 'never-export-secret',
-        capabilities: await mock.detectCapabilities(),
-      });
-    await db
-      .insert(cloudResources)
-      .values({
-        workspaceId,
-        id: resourceId,
-        cloudAccountId: accountId,
-        externalId: 'vm',
-        providerId: 'mock',
-        name: 'VM',
-        kind: 'compute_instance',
-        region: 'local',
-        status: 'active',
-      });
+    await db.insert(cloudAccounts).values({
+      workspaceId,
+      id: accountId,
+      externalAccountId: 'account',
+      providerId: 'mock',
+      displayName: 'Sandbox',
+      lastSyncStatus: 'succeeded',
+      lastSyncedAt: new Date(),
+      secretRef: 'never-export-secret',
+      capabilities: await mock.detectCapabilities(),
+    });
+    await db.insert(cloudResources).values({
+      workspaceId,
+      id: resourceId,
+      cloudAccountId: accountId,
+      externalId: 'vm',
+      providerId: 'mock',
+      name: 'VM',
+      kind: 'compute_instance',
+      region: 'local',
+      status: 'active',
+    });
     let now = Date.now();
     const enqueue = async (s: SecurityScenario = 'mixed') => ({
       workspaceId,
@@ -110,7 +108,10 @@ describe('security assessment processor', () => {
     expect((await read(job)).state).toBe('partial');
     for (const scenario of ['failure', 'denied'] as const)
       expect((await a.run(scenario)).state).toBe('failed');
-    expect((await a.issues()).filter((f) => f.status === 'open')).toHaveLength(before.length);
+    const preserved = await a.issues();
+    expect(preserved.filter((f) => f.status === 'open')).toHaveLength(before.length);
+    for (const f of preserved)
+      expect(f.evaluatedAt).toEqual(before.find((original) => original.id === f.id)?.evaluatedAt);
     expect((await a.feed()).filter((e) => e.event === 'assessment_failed')).toHaveLength(2);
   });
   it('resolves only after verified passes and reopens one episode per recurrence', async () => {
@@ -134,24 +135,57 @@ describe('security assessment processor', () => {
     await a.run();
     const f = (await a.issues())[0]!;
     await db.update(findings).set({ status: 'accepted' }).where(eq(findings.id, f.id));
-    await db
-      .insert(exceptions)
-      .values({
-        id: randomUUID(),
-        workspaceId: a.workspaceId,
-        accountId: a.accountId,
-        findingId: f.id,
-        episode: 1,
-        reason: 'temporary_migration',
-        requester: 'one',
-        approver: 'two',
-        expiresAt: new Date(0),
-        status: 'approved',
-      });
+    await db.insert(exceptions).values({
+      id: randomUUID(),
+      workspaceId: a.workspaceId,
+      accountId: a.accountId,
+      findingId: f.id,
+      episode: 1,
+      reason: 'temporary_migration',
+      requester: 'one',
+      approver: 'two',
+      expiresAt: new Date(0),
+      status: 'approved',
+    });
     await expireSecurity(db);
     await expireSecurity(db);
     expect((await a.issues()).find((x) => x.id === f.id)).toMatchObject({ status: 'review', check: f.check });
     expect((await a.feed()).filter((e) => e.event === 'exception_expired')).toHaveLength(1);
+  });
+  it('blocks missing and partial inventory syncs before calling the adapter', async () => {
+    const a = await fixture();
+    const assess = vi.fn(adapter.assess);
+    for (const change of [
+      { lastSyncedAt: null },
+      { lastSyncedAt: new Date(), lastErrorCode: 'PARTIAL_SYNC' },
+      { lastSyncStatus: 'failed' as const, lastErrorCode: null },
+    ]) {
+      await db.update(cloudAccounts).set(change).where(eq(cloudAccounts.id, a.accountId));
+      const job = await a.enqueue('compliant');
+      await assessSecurity(db, job, { ...adapter, assess });
+      expect(await read(job)).toMatchObject({ state: 'failed', reason: 'scope_unavailable' });
+    }
+    expect(assess).not.toHaveBeenCalled();
+    expect(await a.issues()).toHaveLength(0);
+  });
+  it('keeps findings when the inventory becomes partial before publication', async () => {
+    const a = await fixture();
+    await a.run();
+    const before = await a.issues();
+    const job = await a.enqueue('compliant');
+    await assessSecurity(db, job, {
+      ...adapter,
+      assess: async (q, signal) => {
+        await db
+          .update(cloudAccounts)
+          .set({ lastErrorCode: 'PARTIAL_SYNC' })
+          .where(eq(cloudAccounts.id, a.accountId));
+        return adapter.assess(q, signal);
+      },
+    });
+    expect(await read(job)).toMatchObject({ state: 'failed', reason: 'scope_changed' });
+    expect(await a.issues()).toEqual(before);
+    expect(await db.select().from(controls).where(eq(controls.runId, job.runId))).toHaveLength(0);
   });
   it('rejects unknown response fields without storing raw error details', async () => {
     const a = await fixture(),
@@ -196,6 +230,35 @@ describe('security assessment processor', () => {
     expect(queue).toContainEqual(next);
     await assessSecurity(db, next, adapter);
     expect(await read(next)).toMatchObject({ state: 'succeeded', attempts: 2 });
+  });
+  it('keeps a scheduled fixture and deadline independent from manual requests', async () => {
+    const a = await fixture();
+    const nextAt = new Date(Date.now() + 3600000);
+    await db.insert(sources).values({
+      workspaceId: a.workspaceId,
+      accountId: a.accountId,
+      hours: 1,
+      scenario: 'denied',
+      nextAt,
+    });
+    await a.run('compliant');
+    const source = async () =>
+      (await db.select().from(sources).where(eq(sources.accountId, a.accountId)))[0]!;
+    expect(await source()).toMatchObject({ nextAt, scenario: 'denied' });
+    const due = new Date(+nextAt + 1);
+    const jobs: AssessmentJob[] = [];
+    await scanSecurity(
+      db,
+      async (job) => {
+        if (job.workspaceId === a.workspaceId) jobs.push(job);
+      },
+      due,
+    );
+    expect(jobs).toHaveLength(1);
+    expect(await read(jobs[0]!)).toMatchObject({ trigger: 'scheduled', scenario: 'denied' });
+    expect((await source()).nextAt).toEqual(new Date(+due + 3600000));
+    await assessSecurity(db, jobs[0]!, adapter);
+    await db.update(sources).set({ hours: 0, nextAt: null }).where(eq(sources.accountId, a.accountId));
   });
   it('limits timeouts and expired claims, then schedules one ID-only job', async () => {
     const a = await fixture(),

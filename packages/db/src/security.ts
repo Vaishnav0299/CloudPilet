@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, inArray, lt } from 'drizzle-orm';
-import { AppError, defaultSecurityPolicy, type SecurityScenario } from '@cloudpilot/shared';
+import { and, asc, desc, eq, inArray, isNull, lt, ne } from 'drizzle-orm';
+import {
+  AppError,
+  defaultSecurityPolicy,
+  securityKinds,
+  type SecurityAsset,
+  type SecurityScenario,
+} from '@cloudpilot/shared';
 import {
   securitySources as sources,
   securityPolicies as policies,
@@ -9,6 +15,7 @@ import {
   securityEvents as events,
   securityExceptions as exceptions,
   cloudAccounts,
+  cloudResources,
   notificationChannels,
   auditLogs,
 } from './schema.js';
@@ -25,6 +32,45 @@ export const securityFinding = (ws: string, id: string) =>
   and(eq(findings.workspaceId, ws), eq(findings.id, id));
 export const assessmentKey = (ws: string, accountId: string, id: string) =>
   and(eq(runs.workspaceId, ws), eq(runs.accountId, accountId), eq(runs.id, id));
+export function inventoryComplete(
+  account: Pick<typeof cloudAccounts.$inferSelect, 'lastSyncStatus' | 'lastSyncedAt' | 'lastErrorCode'>,
+) {
+  return (
+    account.lastSyncStatus === 'succeeded' &&
+    !!account.lastSyncedAt &&
+    account.lastErrorCode !== 'PARTIAL_SYNC'
+  );
+}
+
+// The worker and the overview must agree on the entire scope, including unsupported resources.
+export async function securityInventory(
+  db: Database | Transaction,
+  workspaceId: string,
+  accountId: string,
+): Promise<SecurityAsset[] | undefined> {
+  const rows = await db
+    .select({ id: cloudResources.id, externalId: cloudResources.externalId, kind: cloudResources.kind })
+    .from(cloudResources)
+    .where(
+      and(
+        eq(cloudResources.workspaceId, workspaceId),
+        eq(cloudResources.cloudAccountId, accountId),
+        eq(cloudResources.providerId, 'mock'),
+        isNull(cloudResources.deletedAt),
+        ne(cloudResources.status, 'deleted_upstream'),
+      ),
+    )
+    .orderBy(asc(cloudResources.id))
+    .limit(101);
+  if (!rows.length || rows.length > 100) return;
+  const assets: SecurityAsset[] = rows.map((row) => ({
+    ...row,
+    kind: securityKinds.find((kind) => kind !== 'identity' && kind === row.kind) ?? 'unsupported',
+  }));
+  assets.push({ id: 'identity', kind: 'identity', externalId: 'identity' });
+  return assets;
+}
+
 export async function currentPolicy(db: Database | Transaction, workspaceId: string) {
   const [current] = await db
     .select()
@@ -82,20 +128,19 @@ export async function requestSecurity(
     .values({ workspaceId, accountId, lastRequest: now })
     .onConflictDoUpdate({
       target: [sources.workspaceId, sources.accountId],
-      set: { lastRequest: now, nextAt },
+      // Repeated manual requests must not postpone a scheduled assessment.
+      set: trigger === 'scheduled' ? { lastRequest: now, nextAt } : { lastRequest: now },
     });
   const id = randomUUID();
-  await tx
-    .insert(runs)
-    .values({
-      workspaceId,
-      accountId,
-      id,
-      scenario,
-      trigger,
-      revision: account.revision,
-      policyVersion: policy.version,
-    });
+  await tx.insert(runs).values({
+    workspaceId,
+    accountId,
+    id,
+    scenario,
+    trigger,
+    revision: account.revision,
+    policyVersion: policy.version,
+  });
   return id;
 }
 export async function securityEvent(
@@ -119,17 +164,15 @@ export async function securityEvent(
         enabled: true,
       })
       .onConflictDoNothing();
-  await tx
-    .insert(auditLogs)
-    .values({
-      id: randomUUID(),
-      workspaceId: input.workspaceId,
-      actorUserId: input.actor,
-      action: 'security.' + input.event,
-      targetType: input.findingId ? 'security_finding' : 'security_run',
-      targetId: input.findingId ?? input.runId,
-      outcome: input.event === 'assessment_failed' ? 'failure' : 'success',
-    });
+  await tx.insert(auditLogs).values({
+    id: randomUUID(),
+    workspaceId: input.workspaceId,
+    actorUserId: input.actor,
+    action: 'security.' + input.event,
+    targetType: input.findingId ? 'security_finding' : 'security_run',
+    targetId: input.findingId ?? input.runId,
+    outcome: input.event === 'assessment_failed' ? 'failure' : 'success',
+  });
 }
 export async function expireSecurity(db: Database, now = new Date()) {
   const expired = await db

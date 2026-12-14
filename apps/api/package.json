@@ -9,7 +9,7 @@
     "dev": "tsx watch src/index.ts",
     "lint": "eslint -c ../../eslint.config.mjs . --max-warnings 0",
     "start": "node dist/index.js",
-    "test": "vitest run"
+    "test": "vitest run --maxWorkers=2 --minWorkers=1"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.0.0",

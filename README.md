@@ -45,7 +45,7 @@ The seven monitoring views use workspace data stored in PostgreSQL. The optional
 
 ## Try Security and Compliance
 
-Use [the security setup guide](docs/SETUP.md#security-assessments) on a local database migrated through `0005`. Start the console, inventory process and `pnpm security`. Connect and sync Mock Cloud. In **Security Overview**, select a connected account and run the mixed fixture. Open **Security Findings** to review evidence and **Compliance Controls** to inspect coverage. A successful assessment can still have failed checks.
+Use [the security setup guide](docs/SETUP.md#security-assessments) on a local database migrated through `0005`. Start the console, inventory process and `pnpm security`. Connect and sync Mock Cloud. In **Security Overview**, select a connected account and run the mixed fixture. Open **Security Findings** to review evidence and **Compliance Controls** to inspect coverage. A successful assessment can still have failed checks. In **Security Assessment History**, choose **View controls** to inspect a prior run. Changing inventory or rule versions requires reassessment before the overview can display a current score.
 
 Only the simulator is enabled. The security worker has no OpenBao role, external provider client or execution permission. The optional `pnpm security:report` command normalizes a local dependency report. Read the [incident and verification report](docs/testing/PHASE_6_REPORT.md) before planning any deployment.
 

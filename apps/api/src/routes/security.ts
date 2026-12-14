@@ -18,6 +18,8 @@ import {
   securityExceptions as exceptions,
   securityEvents as events,
   securityAccount,
+  securityInventory,
+  inventoryComplete,
   securityFinding,
   securityEvent,
   requestSecurity,
@@ -29,8 +31,10 @@ import {
   auditLogs,
   type Transaction,
 } from '@cloudpilot/db';
-import { reject, remediation, securityRules } from '@cloudpilot/provider-core';
+import { coversSecurityScope, reject, remediation, securityRules } from '@cloudpilot/provider-core';
 import {
+  type ControlState,
+  type Severity,
   assessmentRequest,
   scheduleRequest,
   securityFilter,
@@ -106,6 +110,9 @@ export function createSecurityRouter(deps: AppDeps) {
         provider: accounts.providerId,
         status: accounts.status,
         version: accounts.credentialVersion,
+        lastSyncedAt: accounts.lastSyncedAt,
+        lastSyncStatus: accounts.lastSyncStatus,
+        lastErrorCode: accounts.lastErrorCode,
       })
       .from(accounts)
       .where(securityAccount(ws(c), accountId));
@@ -165,7 +172,7 @@ export function createSecurityRouter(deps: AppDeps) {
       .limit(1);
     const results = latest
       ? await db
-          .select({ check: controls.check })
+          .select({ check: controls.check, resourceId: controls.resourceId, kind: controls.kind })
           .from(controls)
           .where(
             and(
@@ -181,7 +188,10 @@ export function createSecurityRouter(deps: AppDeps) {
       (latest.policyVersion !== policy.version ||
         latest.revision !== a.version ||
         a.status !== 'connected' ||
-        Date.now() - +latest.createdAt > 86400000);
+        Date.now() - +latest.createdAt > 86400000 ||
+        (latest.state === 'succeeded' &&
+          (!inventoryComplete(a) ||
+            !coversSecurityScope(await securityInventory(db, ws(c), accountId), results))));
     const notifications = await db
       .select({
         id: events.id,
@@ -378,6 +388,19 @@ export function createSecurityRouter(deps: AppDeps) {
   });
   router.get('/controls', async (c) => {
     const { accountId, runId, size, page } = parse(query.extend({ runId: z.string().uuid() }), c.req.query());
+    const scope = and(
+      eq(controls.workspaceId, ws(c)),
+      eq(controls.accountId, accountId),
+      eq(controls.runId, runId),
+    );
+    const outcomes = await db
+      .select({
+        state: sql<ControlState>`${controls.check}->>'state'`,
+        severity: sql<Severity>`${controls.check}->>'severity'`,
+      })
+      .from(controls)
+      .where(scope)
+      .limit(2000);
     const items = await db
       .select({
         check: controls.check,
@@ -396,14 +419,14 @@ export function createSecurityRouter(deps: AppDeps) {
           eq(resources.id, controls.resourceId),
         ),
       )
-      .where(
-        and(eq(controls.workspaceId, ws(c)), eq(controls.accountId, accountId), eq(controls.runId, runId)),
-      )
+      .where(scope)
       .orderBy(asc(controls.ruleId), asc(controls.fingerprint))
       .limit(size)
       .offset((page - 1) * size);
     return c.json({
       framework,
+      // A historical run can describe its own coverage, never the current posture.
+      summary: posture(outcomes, false),
       items: items.map((i) => ({ ...i, name: safeName(i.name) })),
       manualReview: ['Ownership and access review', 'Backup restoration evidence'],
     });

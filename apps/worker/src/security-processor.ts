@@ -4,9 +4,7 @@ import {
   asc,
   eq,
   inArray,
-  isNull,
   lt,
-  ne,
   securityRuns as runs,
   securitySources as sources,
   securityControls as controls,
@@ -14,7 +12,8 @@ import {
   securityRulesTable as catalog,
   securityExceptions as exceptions,
   cloudAccounts as accounts,
-  cloudResources as resources,
+  securityInventory,
+  inventoryComplete,
   securityAccount,
   securityFinding,
   securitySource,
@@ -30,7 +29,6 @@ import {
 } from '@cloudpilot/db';
 import {
   assessmentJob,
-  securityKinds,
   securityWeights,
   type SecurityAsset,
   type SecurityCheck,
@@ -139,6 +137,9 @@ async function snapshot(tx: Transaction, r: Assessment) {
       status: accounts.status,
       revision: accounts.credentialVersion,
       external: accounts.externalAccountId,
+      lastSyncedAt: accounts.lastSyncedAt,
+      lastSyncStatus: accounts.lastSyncStatus,
+      lastErrorCode: accounts.lastErrorCode,
     })
     .from(accounts)
     .where(securityAccount(r.workspaceId, r.accountId))
@@ -148,30 +149,13 @@ async function snapshot(tx: Transaction, r: Assessment) {
     !account ||
     account.provider !== 'mock' ||
     account.status !== 'connected' ||
+    !inventoryComplete(account) ||
     account.revision !== r.revision ||
     policy.version !== r.policyVersion
   )
     return;
-  const rows = await tx
-    .select({ id: resources.id, externalId: resources.externalId, kind: resources.kind })
-    .from(resources)
-    .where(
-      and(
-        eq(resources.workspaceId, r.workspaceId),
-        eq(resources.cloudAccountId, r.accountId),
-        eq(resources.providerId, 'mock'),
-        isNull(resources.deletedAt),
-        ne(resources.status, 'deleted_upstream'),
-      ),
-    )
-    .orderBy(asc(resources.id))
-    .limit(101);
-  if (!rows.length || rows.length > 100) return;
-  const assets: SecurityAsset[] = rows.map((x) => ({
-    ...x,
-    kind: securityKinds.find((k) => k === x.kind) ?? 'unsupported',
-  }));
-  assets.push({ id: 'identity', kind: 'identity', externalId: 'identity' });
+  const assets = await securityInventory(tx, r.workspaceId, r.accountId);
+  if (!assets) return;
   return { external: account.external, assets, policy: policy.policy };
 }
 async function record(
@@ -259,8 +243,9 @@ async function record(
       event: 'resolved',
       dedup: 'resolved:' + last.id + ':' + last.episode,
     });
-  } else if (last)
+  } else if (last && complete && check.state === 'passed') {
     await tx.update(findings).set({ evaluatedAt: now }).where(securityFinding(workspaceId, last.id));
+  }
 }
 async function bounded(adapter: SecurityAdapter, r: Assessment, assets: SecurityAsset[], timeout: number) {
   for (let attempt = 1; attempt <= 3; attempt++) {

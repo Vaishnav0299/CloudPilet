@@ -152,6 +152,60 @@ function Pager({ page, set, more }: { page: number; set: (n: number) => void; mo
     </div>
   ) : null;
 }
+interface ControlPage {
+  items: Control[];
+  summary: ReturnType<typeof posture>;
+  manualReview: string[];
+}
+function ControlRows({ data }: { data: ControlPage }) {
+  const { evaluated, applicable, unknown, not_evaluated, coverage } = data.summary;
+  return (
+    <>
+      <p className={muted}>
+        {coverage === null ? 'Coverage unknown' : coverage + '% coverage'} · {evaluated} of {applicable}{' '}
+        applicable · {unknown} unknown · {not_evaluated} unevaluated
+      </p>
+      {data.items.map((x) => (
+        <div key={x.fingerprint} className={row + ' border-t pt-3'}>
+          <div>
+            <p>
+              {x.check.control} · {x.check.title} · {x.name ?? 'Account identities'}
+            </p>
+            <p className={muted}>
+              {x.check.ruleId} v{x.check.version} · {evidence(x.check)} · {at(x.evaluatedAt)}
+            </p>
+          </div>
+          <State state={x.check.state} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+function HistoricalControls({ base, accountId, runId }: { base: string; accountId: string; runId: string }) {
+  const [page, setPage] = useState(1);
+  const params = new URLSearchParams({ accountId, runId, size: '25', page: String(page) });
+  const path = 'controls?' + params.toString();
+  const result = useQuery({
+    queryKey: [base, path],
+    queryFn: () => apiRequest<ControlPage>(base + '/' + path),
+    retry: false,
+  });
+  if (result.isPending) return <p>Loading recorded controls…</p>;
+  if (result.error) return <Feedback error={result.error} />;
+  return (
+    <div className="mt-3 space-y-3 rounded-md bg-muted/40 p-3">
+      <h3 className="font-medium">Recorded controls · Simulated</h3>
+      {result.data.items.length ? (
+        <ControlRows data={result.data} />
+      ) : (
+        <p>No control results recorded for this run.</p>
+      )}
+      <Pager page={page} set={setPage} more={result.data.items.length === 25} />
+    </div>
+  );
+}
+
 function Select({
   title,
   options,
@@ -370,7 +424,8 @@ export default function Security({ workspaceId, role, section, navigate }: Props
   const [provider, setProvider] = useState(''),
     [selected, setSelected] = useState(''),
     [scenario, setScenario] = useState('mixed'),
-    [expanded, setExpanded] = useState('');
+    [expanded, setExpanded] = useState(''),
+    [selectedRun, setSelectedRun] = useState('');
   const [severity, setSeverity] = useState(''),
     [status, setStatus] = useState(''),
     [kind, setKind] = useState(''),
@@ -380,6 +435,7 @@ export default function Security({ workspaceId, role, section, navigate }: Props
   const reset = () => {
     setPages({});
     setExpanded('');
+    setSelectedRun('');
   };
   const accounts = useQuery({
     queryKey: [base, 'accounts'],
@@ -414,7 +470,7 @@ export default function Security({ workspaceId, role, section, navigate }: Props
     get<{ items: Run[] }>('assessments' + q + paging, section === 'assessments', 3000),
   );
   const controls = useQuery(
-    get<{ items: Control[]; manualReview: string[] }>(
+    get<ControlPage>(
       'controls' + q + paging + '&runId=' + r?.id,
       section === 'compliance' && !!r?.finishedAt,
     ),
@@ -535,7 +591,7 @@ export default function Security({ workspaceId, role, section, navigate }: Props
             <>
               {o.stale && (
                 <p className={panel}>
-                  Stale assessment. Review the current account and policy, then reassess.
+                  Stale assessment. Check the inventory sync and current policy, then reassess.
                 </p>
               )}
               {r && (
@@ -717,22 +773,39 @@ export default function Security({ workspaceId, role, section, navigate }: Props
                 <section className={panel + ' space-y-3'}>
                   <h2 className="font-semibold">Assessment runs</h2>
                   {history.data?.items.map((h) => (
-                    <div key={h.id} className={row + ' border-t pt-3'}>
-                      <div>
-                        <p>
-                          Simulated · {h.scenario} · {h.trigger} · Policy v{h.policyVersion}
-                        </p>
-                        <p className={muted}>
-                          {at(h.createdAt)} ·{' '}
-                          {h.reason
-                            ? pretty(h.reason)
-                            : h.finishedAt
-                              ? 'Finished ' + at(h.finishedAt)
-                              : 'Awaiting completion'}
-                        </p>
+                    <article key={h.id} className="border-t pt-3">
+                      <div className={row}>
+                        <div>
+                          <p>
+                            Simulated · {h.scenario} · {h.trigger} · Policy v{h.policyVersion}
+                          </p>
+                          <p className={muted}>
+                            {at(h.createdAt)} ·{' '}
+                            {h.reason
+                              ? pretty(h.reason)
+                              : h.finishedAt
+                                ? 'Finished ' + at(h.finishedAt)
+                                : 'Awaiting completion'}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <State state={h.state} />
+                          {h.finishedAt && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-expanded={selectedRun === h.id}
+                              onClick={() => setSelectedRun(selectedRun === h.id ? '' : h.id)}
+                            >
+                              {selectedRun === h.id ? 'Hide controls' : 'View controls'}
+                            </Button>
+                          )}
+                        </div>
                       </div>
-                      <State state={h.state} />
-                    </div>
+                      {selectedRun === h.id && (
+                        <HistoricalControls base={base} accountId={accountId} runId={h.id} />
+                      )}
+                    </article>
                   ))}
                 </section>
               )}
@@ -747,22 +820,35 @@ export default function Security({ workspaceId, role, section, navigate }: Props
                     />
                     {account.supported && (
                       <form
-                        key={accountId}
+                        key={[accountId, account.hours, account.scenario].join('/')}
                         className={panel + ' space-y-3'}
                         onSubmit={(e) => {
                           e.preventDefault();
+                          const form = new FormData(e.currentTarget);
                           send('schedule', {
                             accountId,
-                            hours: Number(new FormData(e.currentTarget).get('hours')),
-                            scenario,
+                            hours: Number(form.get('hours')),
+                            scenario: form.get('scheduledFixture'),
                           });
                         }}
                       >
                         <h2 className="font-semibold">Scheduled assessments</h2>
                         <p className={muted}>
-                          Uses the selected fixture. Enter 0 to disable.{' '}
+                          Enter 0 to disable.{' '}
                           {account.nextAt ? 'Next run ' + at(account.nextAt) : 'Currently disabled.'}
                         </p>
+                        <label className={label}>
+                          Scheduled fixture
+                          <select
+                            className={field}
+                            name="scheduledFixture"
+                            defaultValue={account.scenario ?? 'mixed'}
+                          >
+                            {assessmentScenarios.map((s) => (
+                              <option key={s}>{s}</option>
+                            ))}
+                          </select>
+                        </label>
                         <label className={label}>
                           Interval in hours
                           <Input
@@ -792,19 +878,7 @@ export default function Security({ workspaceId, role, section, navigate }: Props
                     Manual review required for ownership, access approvals and restore evidence. Technical
                     results do not establish certification.
                   </p>
-                  {controls.data?.items.map((x) => (
-                    <div key={x.fingerprint} className={row + ' border-t pt-3'}>
-                      <div>
-                        <p>
-                          {x.check.control} · {x.check.title} · {x.name ?? 'Account identities'}
-                        </p>
-                        <p className={muted}>
-                          {x.check.ruleId} v{x.check.version} · {evidence(x.check)} · {at(x.evaluatedAt)}
-                        </p>
-                      </div>
-                      <State state={x.check.state} />
-                    </div>
-                  ))}
+                  {controls.data && <ControlRows data={controls.data} />}
                 </section>
               )}
               {['securityPolicy', 'compliance'].includes(section) && (
