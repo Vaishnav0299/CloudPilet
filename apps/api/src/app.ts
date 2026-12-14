@@ -1,3 +1,4 @@
+import { createSecurityRouter } from './routes/security.js';
 import {observeRequest} from './telemetry.js';
 import { createMonitoringRouter } from './routes/monitoring.js';
 import { createFinOpsRouter } from './routes/finops.js';
@@ -72,6 +73,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.all('/api/auth/*', (c) => deps.auth.handler(c.req.raw));
 
   app.route('/api/workspaces/:workspaceId/finops', createFinOpsRouter(deps));
+  app.route('/api/workspaces/:workspaceId/security', createSecurityRouter(deps));
   app.route('/api/workspaces/:workspaceId/monitoring', createMonitoringRouter(deps));
   app.route('/api/providers', createProvidersRouter(deps));
   app.route('/api/workspaces/:workspaceId/management', createOperationsRouter(deps));

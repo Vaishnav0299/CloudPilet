@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AuthScreen } from '@/components/AuthScreen';
-import { ConsoleShell, areas, finance, monitoring, type MonitoringSection, type FinanceSection, type ManagementSection, type NavSection } from '@/components/ConsoleShell';
+import { ConsoleShell, areas, finance, monitoring, securityPages, type SecuritySection, type MonitoringSection, type FinanceSection, type ManagementSection, type NavSection } from '@/components/ConsoleShell';
 import { ResourcesView } from '@/components/ResourcesView';
 import { ErrorPanel, LoadingPanel } from '@/components/StateViews';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { authClient, useSession } from '@/lib/auth-client';
 
+const Security = lazy(() => import('@/components/Security'));
 const Monitoring = lazy(() => import('@/components/Monitoring'));
 const FinOps = lazy(() => import('@/components/FinOps'));
 const Management = lazy(() => import('@/components/Management'));
@@ -263,6 +264,10 @@ function AuthenticatedConsole({
             onAccounts={() => setSection('accounts')}
             onInventory={showInventory}
           />
+        )}
+        {section in securityPages && (
+          <Security key={activeWorkspace.id} section={section as SecuritySection}
+            workspaceId={activeWorkspace.id} role={activeWorkspace.role} navigate={setSection} />
         )}
         {section in monitoring && (
           <Monitoring key={activeWorkspace.id + section} section={section as MonitoringSection}

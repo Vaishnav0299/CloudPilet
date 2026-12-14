@@ -99,6 +99,7 @@ export interface ProviderHealthResult {
 }
 
 export interface CloudProviderAdapter {
+  readonly security?: import('./security.js').SecurityAdapter;
   readonly monitoring?: import('./monitoring.js').MonitoringAdapter;
   readonly billing?: import('./billing.js').BillingAdapter;
   readonly management?: import('./actions.js').ManagementAdapter;

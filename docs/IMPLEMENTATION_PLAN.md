@@ -67,3 +67,9 @@ The [implementation checklist](PHASE_4_CHECKLIST.md) and [verification report](t
 The [checklist](PHASE_5_CHECKLIST.md) and [verification report](testing/PHASE_5_REPORT.md) cover simulated compute measurements, approved HTTP checks, in-app alert transitions and private process monitoring. These capabilities do not enable a new live provider. Retain the existing provider and FinOps gates above.
 
 Next, run the change through pull-request CI and rehearse the full deployment in a separately approved staging environment. Confirm backup recovery, review permissions and approve specific uptime destinations before external testing. Leave live adapter work for a separate scope.
+
+## Phase 6 security foundation
+
+[Security checklist](PHASE_6_CHECKLIST.md) and [implementation report](testing/PHASE_6_REPORT.md) cover the initial simulated assessment workflow. Both Phase 5 GitHub jobs passed. The [hosted migration incident](testing/PHASE_6_REPORT.md#hosted-migration-incident) changes the earlier deployment assumptions for 0002–0004. Keep 0005 local until the database owner completes a review and explicitly authorizes deployment.
+
+Next, prioritize review of the database incident, access grants and restore evidence. Complete PR verification. Verify the missing operations role separately. Only after inventory acceptance, document Cloudflare read permissions, scopes, quotas and fixture behavior and review an opt-in read-only adapter. The earlier inventory, management, billing and monitoring backlog remains open. Automatic remediation and autonomous scanning stay out of scope.

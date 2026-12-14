@@ -1,3 +1,4 @@
+import {mockSecurity} from './security.js';
 import {mockMonitoring} from './monitoring.js';
 import { mockBilling } from './billing.js';
 import { mockManagement } from './management.js';
@@ -137,6 +138,7 @@ function deriveExternalAccountId(token: string, environment: string): string {
 
 export class MockCloudProvider implements CloudProviderAdapter {
   readonly providerId = 'mock' as const;
+  readonly security = mockSecurity;
   readonly monitoring = mockMonitoring;
   readonly billing = mockBilling;
   readonly management = mockManagement;

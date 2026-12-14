@@ -28,6 +28,6 @@ describe('database schema invariants', () => {
     expect(accountCols).toContain('workspaceId');
     expect(accountCols).not.toContain('credentials');
     expect(accountCols).not.toContain('apiToken');
-    expect(Object.keys(schema).length).toBe(50);
+    expect(Object.keys(schema).length).toBe(58);
   });
 });

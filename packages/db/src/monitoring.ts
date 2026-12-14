@@ -11,6 +11,7 @@ import {
   monitoringNotifications as notices,
   maintenanceWindows,
   budgetAlerts,
+  securityEvents,
   auditLogs,
   notificationChannels,
 } from './schema.js';
@@ -54,13 +55,13 @@ export async function acknowledgeInApp(
   tx: Transaction,
   workspaceId: string,
   id: string,
-  channel: 'budget' | 'monitoring',
+  channel: 'budget' | 'monitoring' | 'security',
 ) {
-  const table = channel === 'budget' ? budgetAlerts : notices;
+  const table = channel === 'budget' ? budgetAlerts : channel === 'security' ? securityEvents : notices;
   const updated = await tx
     .update(table)
     .set({ readAt: new Date() })
-    .where(and(eq(table.workspaceId, workspaceId), eq(table.id, id), isNull(table.readAt)))
+    .where(and(eq(table.workspaceId, workspaceId), eq(table.id, id), isNull(table.readAt), channel === 'security' ? eq(securityEvents.notify,true) : undefined))
     .returning({ id: table.id });
   return updated.length > 0;
 }

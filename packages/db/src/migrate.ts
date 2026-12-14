@@ -1,3 +1,4 @@
+import { verifyMigrationTarget } from './migration-target.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadEnv } from 'dotenv';
@@ -16,6 +17,7 @@ async function main() {
     throw new Error('DIRECT_DATABASE_URL or DATABASE_URL environment variable is required');
   }
 
+  verifyMigrationTarget(connectionString, process.argv.slice(2), Boolean(process.env.CLOUDPILOT_E2E_ID));
   const { db, pool } = createDatabase(connectionString);
   try {
     await migrate(db, { migrationsFolder });
@@ -26,6 +28,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error('Database migration failed:', err);
+  console.error('Database migration failed.', err instanceof Error && err.message.startsWith('Remote migration blocked') ? err.message : 'Check the target, connection and migration journal.');
   process.exit(1);
 });

@@ -5,3 +5,5 @@ export * from './reconcile.js';
 export * from './actions.js';
 export * from './billing.js';
 export * from './monitoring.js';
+export * from './security.js';
+export * from './dependency-report.js';

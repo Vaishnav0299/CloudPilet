@@ -21,7 +21,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Wait for the services to become healthy. For a new database, apply the three migrations. Check that `DATABASE_URL` and any `DIRECT_DATABASE_URL` target the intended database first. The migration tool prefers the direct URL. A Phase 2 installation also needs the additive `0002_operation_foundation` migration. Back up the target before upgrading.
+Wait for the services to become healthy. For a new disposable database, apply all six migrations through `0005_security_foundation.sql`. Check that `DATABASE_URL` and any `DIRECT_DATABASE_URL` target the intended database first. The migration tool prefers the direct URL. Review the migration journal and back up any existing target before upgrading. For this hosted installation, review the [migration incident](testing/PHASE_6_REPORT.md#hosted-migration-incident) first.
 
 ```powershell
 pnpm db:migrate
@@ -143,6 +143,48 @@ PROMETHEUS_RETENTION=24h
 3. In **Alert Rules** select High CPU, 90% and one consecutive check. Switch to high in **Monitoring Settings**. Verify a firing notice in **Alerts**. Return to normal for a recovery notice. Configuration changes trigger another run after the minimum five-second gap. **Collect now** is also available to operators.
 4. Follow [approved uptime setup](monitoring/UPTIME.md) for endpoint checks. The [private Prometheus profile](monitoring/PROMETHEUS.md) is optional. To stop collection, pause targets, then stop the monitoring process. See [rollback](testing/PHASE_5_REPORT.md#rollback).
 
+## Security assessments
+
+The [hosted migration incident](testing/PHASE_6_REPORT.md#hosted-migration-incident) changed the hosted database through migration 0004. Stop and review that record before any deployment. The commands below are **only for a separate fresh local checkout with disposable core services**, a local example configuration and no existing data. Verify the PostgreSQL instance on 5433 and Redis on 6379 are the intended development services. Never point the browser suite at your regular console.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+if (Test-Path -LiteralPath .env) { throw 'Use a fresh local checkout and verify the local service ports first' }
+Copy-Item -LiteralPath .env.example -Destination .env
+pnpm install --frozen-lockfile
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+docker compose up -d --wait
+if ($LASTEXITCODE -ne 0) { throw 'Core services unavailable' }
+$env:DATABASE_URL = 'postgresql://cloudpilot:cloudpilot_dev_password@127.0.0.1:5433/cloudpilot'
+$env:DIRECT_DATABASE_URL = $env:DATABASE_URL
+pnpm build
+if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+pnpm db:migrate
+if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+pnpm dev
+```
+
+The migrator prefers `DIRECT_DATABASE_URL`. A remote connection must match an explicit command-line `--confirm-target=host:port/database`. An environment file alone cannot authorize a remote migration. Marked browser test stacks reject remote migration targets. Only simple connection options are accepted. Verify the target and obtain deployment approval independently.
+
+Start the security worker in a separate shell at the checkout root. For the local defaults above use these values.
+
+```powershell
+$env:SECURITY_DATABASE_URL = 'postgresql://cloudpilot:cloudpilot_dev_password@127.0.0.1:5433/cloudpilot'
+$env:REDIS_HOST = '127.0.0.1'
+$env:REDIS_PORT = '6379'
+pnpm security
+```
+
+The development API and inventory worker read the local `.env` under Turbo. Confirm its database and cache settings match the security worker. The security worker accepts `SECURITY_DATABASE_URL` or an explicitly inherited `DATABASE_URL`. It skips dotenv and rejects inherited OpenBao credentials. Supply a restricted role and a clean process environment outside disposable development. No new service container or monitoring profile is required.
+
+1. Sign in, create a workspace and connect Mock Cloud with a synthetic token. Wait for six resources in inventory.
+2. Under **Security Overview** choose the mixed fixture and select **Run assessment**. Check the simulation label, timestamps, coverage and notifications.
+3. Open **Security Findings**, filter by severity and expand a finding. Acknowledge it, request a time-limited exception or review remediation. A different owner or admin must decide any exception.
+4. In **Security Policies** change requirements or schedule the selected fixture every 1–168 hours. Zero disables scheduling. Run a new assessment after changing policy. Allow five seconds between new requests. The compliant fixture can demonstrate resolution. Returning to mixed demonstrates recurrence.
+5. **Credential Security** shows metadata only. **Compliance Controls** reports technical evidence for a custom framework. See [scope](security/PROVIDER_CAPABILITIES.md) and [rollback](testing/PHASE_6_REPORT.md#rollback).
+
+For optional offline analysis, put an authorized vulnerability-only Trivy JSON report from this checkout, its dependencies or an approved image at `build/security/trivy.json` and run `pnpm security:report` after build. The file must be local, no larger than 2 MiB. The helper prints validated advisory fields. It never launches a scanner or modifies dependencies.
+
 ## Operation and troubleshooting
 
 - Open [the Vite console](http://127.0.0.1:5173) and stay on one host while signing in. In development, the API accepts `localhost` and `127.0.0.1` on the same configured loopback port. For an invalid origin, check `WEB_ORIGIN`, `BETTER_AUTH_URL` and `VITE_API_URL`, then restart the services.
@@ -168,5 +210,7 @@ To include the management flow, set `$env:TEST_MANAGEMENT = 'true'` in the test 
 For FinOps tests use the same marker, start `pnpm billing` and set `$env:TEST_FINOPS = 'true'`. Optionally set `PHASE4_EVIDENCE` to an absolute screenshot directory.
 
 For the monitoring test set `$env:TEST_MONITORING = 'true'` on the disposable API, monitoring worker and Playwright, with the same test identifier. Start `pnpm monitoring` and use `pnpm --filter @cloudpilot/web test:e2e --workers=1`. The flag selects a reserved simulated HTTP origin. Optionally set `PHASE5_EVIDENCE` to an absolute screenshot directory. Remove test-only variables when leaving the disposable shell.
+
+To include security, start `pnpm security` on the same disposable PostgreSQL and Redis, and set `$env:TEST_SECURITY = 'true'` in the guarded Playwright shell. Optionally set `PHASE6_EVIDENCE` to an absolute directory. Existing test flags and the matching `CLOUDPILOT_E2E_ID` are still required for the full suite.
 
 The [CI workflow](../.github/workflows/ci.yml) shows the test services and commands for a clean runner. The OpenBao verification script restarts the hardened service. Run it only in an isolated environment or an authorized maintenance window.

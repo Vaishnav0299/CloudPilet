@@ -76,3 +76,9 @@ The existing console navigation adds a Monitoring group. Monitoring Overview sum
 Every mock card names its simulated source. Unknown measurements display “No data” or a dash. A measured zero remains visible. The chart pairs each run with a value in the adjacent accessible table. The most recent sample and the requested history range are identified separately. Narrow screens keep the table within its own scroll region.
 
 Alerts shows incident state and shared in-app read status. Alert Rules configures conditions and consecutive checks. Monitoring Settings controls scheduling, scenarios, expectations and temporary maintenance. Workspace changes reset the selected monitor. Role-based actions are enforced by the API. See [browser evidence](testing/PHASE_5_REPORT.md#browser-evidence).
+
+## Security and Compliance
+
+The console keeps its existing sidebar and workspace controls. Security Overview separates score from coverage and identifies the account, simulated source, policy version and assessment time. The assessment history records collection outcomes separately from control failures. Finding cards show severity and workflow state in text. Details include normalized evidence, first and last detection, episode, recommendations and review history.
+
+Security Policies manages workspace requirements, exception review and per-account schedules. Compliance Controls separates automated observations from manual review. Credential Security distinguishes the local reference status from simulated identity grants and expiration metadata. A missing value is unknown. Permission-denied, stale and unsupported states do not display a fresh score. See [browser evidence](testing/PHASE_6_REPORT.md#browser-evidence).

@@ -1,0 +1,7 @@
+# Custom technical controls
+
+The active framework is **CloudPilot technical controls 1.0**. Each automated control maps to one versioned [security rule](RULE_ENGINE.md) using the prefix `CP1-` and its rule ID. For example, CP1-BACKUP records whether a supported compute or database configuration reports backup coverage. The result contains a technical status, evidence field, observed value, expected value, evaluation time and subject. The selected account's overview shows coverage. Findings and their time-bounded risk decisions are shown separately.
+
+The controls screen identifies ownership and access approvals and backup restore evidence as manual review responsibilities. Neither can be inferred from a configuration flag. No organization-level attestation, legal conclusion or compliance certificate is produced.
+
+External mappings are deferred. A mapping must record the framework identifier, applicable edition or release, scoped control reference and associated rule versions, plus any manual review requirement. Review licensing and permission before adding reference content. Candidate sources include [product-specific CIS Benchmarks](https://www.cisecurity.org/cis-benchmarks), [NIST CSF 2.0](https://www.nist.gov/cyberframework), [SOC 2 supporting criteria](https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2), [ISO/IEC 27001:2022](https://www.iso.org/standard/27001) and [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/). No external equivalence or framework coverage is claimed.

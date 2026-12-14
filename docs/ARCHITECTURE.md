@@ -19,6 +19,9 @@ flowchart LR
   Ops -->|Management AppRole| Bao
   Ops -->|Simulated actions only| MockAdapter
   Worker -->|CloudProviderAdapter| MockAdapter["packages/providers-mock"]
+  Security["Security assessment worker"] -->|Scoped runs and findings| Pg
+  Security -->|Identifier-only assessment queue| Redis
+  Security -->|Configuration fixtures| MockAdapter
   Monitor["Monitoring worker"] -->|ID-only deliveries| Redis
   Monitor -->|Claims, samples and alerts| Pg
   Monitor -->|Simulated readings| MockAdapter
@@ -97,3 +100,7 @@ Docker publishes PostgreSQL 5433, Redis 6379, test OpenBao 8200 and TLS OpenBao 
 ## Monitoring boundary
 
 The [monitoring worker](monitoring/ARCHITECTURE.md) runs separately from inventory, billing and operations. It needs PostgreSQL and Redis. The API authorizes workspace reads, refreshes and administration separately and watches for overdue work. PostgreSQL stores a bounded history and alert transitions. In-app delivery shares the existing notification channel and audit log. The optional Docker profile scrapes fixed process totals from a private, read-only bridge. No tenant data passes through Prometheus. See [network restrictions](monitoring/UPTIME.md) and the [deployment guide](monitoring/PROMETHEUS.md).
+
+## Security and compliance
+
+[Phase 6 architecture](security/ARCHITECTURE.md) adds an independent, mock-only assessment worker and workspace routes under `/security`. It reads inventory identifiers and credential revisions. Security evaluation uses versioned metadata contracts. The worker has no provider connection, OpenBao role or operation execution path. Findings carry normalized evidence and an advisory recommendation. The existing management router owns all operation previews and approval requirements. See the [rule catalog](security/RULE_ENGINE.md) and [incident record](testing/PHASE_6_REPORT.md#hosted-migration-incident).

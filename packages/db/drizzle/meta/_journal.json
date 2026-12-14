@@ -36,6 +36,13 @@
       "when": 1797225580429,
       "tag": "0004_observability_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797229626188,
+      "tag": "0005_security_foundation",
+      "breakpoints": true
     }
   ]
 }

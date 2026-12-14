@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type {
+  SecurityPolicy, SecurityScenario, SecurityIdentity, SecurityKind, SecurityCheck, FindingState, Severity,
   AlertState, Observation, Scenario, RuleKind, BudgetInput, CostLine, Currency, ActionName, ActionParams, OperationPreview, OperationState, OperationPolicy, Protection,
   CloudAccountStatus,
   CloudResourceKind,
@@ -535,7 +536,67 @@ export const maintenanceWindows=pgTable('maintenance_windows',{
   ...monitorKey(),start:instant('start').notNull(),end:instant('end').notNull(),
 },t=>[targetFK(t),primaryKey({columns:[t.workspaceId,t.targetId]})]).enableRLS();
 
+
+// The rule catalog is public to trusted services only. Every assessment record is tenant-bound.
+export const securityRulesTable=pgTable('security_rules',{
+ id:text('id').notNull(),version:integer('version').notNull(),title:text('title').notNull(),control:text('control').notNull(),
+},t=>[primaryKey({columns:[t.id,t.version]})]).enableRLS();
+export const securityPolicies=pgTable('security_policies',{
+ workspaceId:workspaceKey(),version:integer('version').notNull(),policy:jsonb('policy').$type<SecurityPolicy>().notNull(),actor:text('actor'),createdAt:created(),
+},t=>[primaryKey({columns:[t.workspaceId,t.version]})]).enableRLS();
+export const securitySources=pgTable('security_sources',{
+ ...scopedAccount(),hours:integer('hours').default(0).notNull(),scenario:text('scenario').$type<SecurityScenario>().notNull().default('mixed'),
+ nextAt:instant('next_at'),lastRequest:instant('last_request'),
+},t=>[accountFK(t),primaryKey({columns:[t.workspaceId,t.accountId]}),index('security_due').on(t.nextAt)]).enableRLS();
+export const securityRuns=pgTable('security_runs',{
+ ...scopedAccount(),id:key(),createdAt:created(),trigger:text('trigger').notNull(),scenario:text('scenario').$type<SecurityScenario>().notNull(),
+ revision:integer('revision').notNull(),policyVersion:integer('policy_version').notNull(),state:text('state').notNull().default('queued'),
+ claim:text('claim'),heartbeat:instant('heartbeat').notNull().defaultNow(),attempts:integer('attempts').notNull().default(0),
+ finishedAt:instant('finished_at'),reason:text('reason'),identities:jsonb('identities').$type<SecurityIdentity[]>().notNull().default([]),
+},t=>[
+ foreignKey({columns:[t.workspaceId,t.accountId],foreignColumns:[securitySources.workspaceId,securitySources.accountId]}).onDelete('cascade'),
+ foreignKey({columns:[t.workspaceId,t.policyVersion],foreignColumns:[securityPolicies.workspaceId,securityPolicies.version]}),
+ unique('security_run_scope').on(t.workspaceId,t.accountId,t.id),
+ uniqueIndex('security_active_account').on(t.workspaceId,t.accountId).where(sql`state in ('queued','running')`),
+ uniqueIndex('security_workspace_claim').on(t.workspaceId).where(sql`state='running'`),
+ index('security_runs_ready').on(t.state,t.heartbeat),index('security_runs_history').on(t.workspaceId,t.accountId,t.createdAt),
+]).enableRLS();
+const securityRunFK=(t:{workspaceId:TextKey;accountId:TextKey;runId:TextKey})=>foreignKey({
+ columns:[t.workspaceId,t.accountId,t.runId],foreignColumns:[securityRuns.workspaceId,securityRuns.accountId,securityRuns.id]
+}).onDelete('cascade');
+const assessed=()=>({...scopedAccount(),runId:text('run_id').notNull(),resourceId:text('resource_id'),kind:text('kind').$type<SecurityKind>().notNull(),
+ fingerprint:text('fingerprint').notNull(),ruleId:text('rule_id').notNull(),ruleVersion:integer('rule_version').notNull(),
+ check:jsonb('result').$type<SecurityCheck>().notNull(),evaluatedAt:instant('evaluated_at').notNull()});
+const ruleFKSecurity=(t:{ruleId:TextKey;ruleVersion:TextKey})=>foreignKey({columns:[t.ruleId,t.ruleVersion],foreignColumns:[securityRulesTable.id,securityRulesTable.version]});
+export const securityControls=pgTable('security_control_results',assessed(),t=>[
+ securityRunFK(t),ruleFKSecurity(t),resourceFK(t),primaryKey({columns:[t.runId,t.fingerprint]}),index('security_result_scope').on(t.workspaceId,t.accountId,t.runId),
+]).enableRLS();
+export const securityFindings=pgTable('security_findings',{
+ ...assessed(),id:key(),status:text('status').$type<FindingState>().default('open').notNull(),severity:text('severity').$type<Severity>().notNull(),
+ createdAt:created(),lastDetected:instant('last_detected').notNull(),episode:integer('episode').notNull().default(1),
+ operationId:text('operation_id'),
+},t=>[securityRunFK(t),ruleFKSecurity(t),resourceFK(t),
+ foreignKey({columns:[t.workspaceId,t.operationId],foreignColumns:[resourceOperations.workspaceId,resourceOperations.id]}),
+ unique('security_finding_scope').on(t.workspaceId,t.accountId,t.id),unique('security_finding_hash').on(t.workspaceId,t.fingerprint),
+ index('security_finding_filter').on(t.workspaceId,t.status,t.severity,t.lastDetected),
+]).enableRLS();
+const findingFK=(t:{workspaceId:TextKey;accountId:TextKey;findingId:TextKey})=>foreignKey({
+ columns:[t.workspaceId,t.accountId,t.findingId],foreignColumns:[securityFindings.workspaceId,securityFindings.accountId,securityFindings.id]
+}).onDelete('cascade');
+export const securityEvents=pgTable('security_finding_events',{
+ ...scopedAccount(),id:key(),createdAt:created(),findingId:text('finding_id'),runId:text('run_id'),event:text('event').notNull(),reason:text('reason'),actor:text('actor'),
+ notify:boolean('notify').notNull().default(false),dedup:text('dedup').notNull(),readAt:instant('read_at'),
+},t=>[accountFK(t),findingFK(t),securityRunFK(t),unique('security_event_dedup').on(t.workspaceId,t.dedup),
+ index('security_notice_feed').on(t.workspaceId,t.notify,t.createdAt)]).enableRLS();
+export const securityExceptions=pgTable('security_exceptions',{
+ ...scopedAccount(),id:key(),createdAt:created(),findingId:text('finding_id').notNull(),episode:integer('episode').notNull(),
+ reason:text('reason').notNull(),requester:text('requester').notNull(),approver:text('approver'),expiresAt:instant('expires_at').notNull(),
+ status:text('status').notNull().default('pending'),
+},t=>[findingFK(t),index('security_expiration').on(t.status,t.expiresAt),
+ uniqueIndex('security_open_exception').on(t.workspaceId,t.findingId).where(sql`status in ('pending','approved')`)]).enableRLS();
+
 export const schema = {
+  securityRulesTable,securityPolicies,securitySources,securityRuns,securityControls,securityFindings,securityEvents,securityExceptions,
   monitoringSources,monitoringTargets,monitoringRuns,uptimeMonitors,uptimeResults,alertRules,alertInstances,monitoringNotifications,maintenanceWindows,
   billingAccounts,billingSources,billingMappings,billingRuns,billingDaily,costRecords,billingSettings,exchangeRates,
   budgets,budgetEvaluations,budgetAlerts,billingInvoices,billingCredits,costForecasts,costAnomalies,

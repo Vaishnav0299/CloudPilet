@@ -1,17 +1,23 @@
 # CloudPilot
 
-CloudPilot is a self-hosted console for cloud inventory, simulated resource management, mock billing and monitoring. Each workspace owns its cloud accounts. A background worker discovers resources through each connection. Mock Cloud runs locally. Cloudflare requires hardened OpenBao.
+CloudPilot is a self-hosted console for cloud inventory, simulated resource management, mock billing, monitoring and simulated security reviews. Each workspace owns its cloud accounts. A background worker discovers resources through each connection. Mock Cloud runs locally. Cloudflare requires hardened OpenBao.
 
 ## Start a fresh local workspace
 
-Use Node.js 22 or later, pnpm 10.0.0 and Docker Compose. Keep an existing `.env` intact. On an existing checkout, check the configured database before running migrations. The [setup guide](docs/SETUP.md) covers both local modes.
+Use Node.js 22 or later, pnpm 10.0.0 and Docker Compose. Keep an existing `.env` intact. Use the following commands only with clean, disposable local services. For the existing hosted installation, [review the migration incident](docs/testing/PHASE_6_REPORT.md#hosted-migration-incident) before any deployment. The [setup guide](docs/SETUP.md) covers both local modes.
 
 ```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+$ErrorActionPreference = 'Stop'
+if (Test-Path -LiteralPath .env) { throw 'Use the setup guide for an existing checkout' }
+Copy-Item -LiteralPath .env.example -Destination .env
 pnpm install --frozen-lockfile
-docker compose up -d
+if ($LASTEXITCODE) { throw 'Install failed' }
+docker compose up -d --wait
+if ($LASTEXITCODE) { throw 'Core services unavailable' }
 pnpm build
+if ($LASTEXITCODE) { throw 'Build failed' }
 pnpm db:migrate
+if ($LASTEXITCODE) { throw 'Migration failed' }
 pnpm dev
 ```
 
@@ -36,6 +42,12 @@ See [local setup](docs/SETUP.md#finops-simulator), [billing calculations](docs/f
 On a local installation migrated through `0004`, set `MONITORING_ENABLED=true` before starting `pnpm dev`. In another terminal run `pnpm monitoring`. Sync a Mock Cloud account, open **Resource Monitoring**, choose a compute instance and select **Start monitoring**. Use **Alert Rules** to add a high CPU rule. Change the simulated scenario in **Monitoring Settings**, then follow firing and recovery in **Alerts**.
 
 The seven monitoring views use workspace data stored in PostgreSQL. The optional [private Prometheus profile](docs/monitoring/PROMETHEUS.md) collects only installation metrics. HTTP checks require operator-approved origins. See [setup](docs/SETUP.md#monitoring), [capabilities](docs/monitoring/PROVIDER_CAPABILITIES.md) and [test results and rollback](docs/testing/PHASE_5_REPORT.md). Existing installations should review [migration readiness](docs/testing/PHASE_4_1_READINESS.md) first.
+
+## Try Security and Compliance
+
+Use [the security setup guide](docs/SETUP.md#security-assessments) on a local database migrated through `0005`. Start the console, inventory process and `pnpm security`. Connect and sync Mock Cloud. In **Security Overview**, select a connected account and run the mixed fixture. Open **Security Findings** to review evidence and **Compliance Controls** to inspect coverage. A successful assessment can still have failed checks.
+
+Only the simulator is enabled. The security worker has no OpenBao role, external provider client or execution permission. The optional `pnpm security:report` command normalizes a local dependency report. Read the [incident and verification report](docs/testing/PHASE_6_REPORT.md) before planning any deployment.
 
 ## Development
 

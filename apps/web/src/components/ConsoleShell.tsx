@@ -54,13 +54,22 @@ export const monitoring = {
   monitorSettings: 'Monitoring Settings',
 };
 export type MonitoringSection = keyof typeof monitoring;
-export type NavSection = MonitoringSection | FinanceSection | keyof typeof areas | ManagementSection | 'overview' | 'infrastructure' | 'settings' | 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
+export const securityPages = {
+  security: 'Security Overview',
+  findings: 'Security Findings',
+  assessments: 'Security Assessment History',
+  securityPolicy: 'Security Policies',
+  compliance: 'Compliance Controls',
+  credentials: 'Credential Security',
+};
+export type SecuritySection = keyof typeof securityPages;
+export type NavSection = SecuritySection | MonitoringSection | FinanceSection | keyof typeof areas | ManagementSection | 'overview' | 'infrastructure' | 'settings' | 'resources' | 'accounts' | 'sync-runs' | 'audit-logs' | 'members';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
   label: string;
   disabled?: boolean;
-  group: 'Monitoring' | 'FinOps' | 'Inventory' | 'Services' | 'Management' | 'Operations' | 'Workspace';
+  group: 'Security and Compliance' | 'Monitoring' | 'FinOps' | 'Inventory' | 'Services' | 'Management' | 'Operations' | 'Workspace';
   icon: typeof Layers;
 }> = [
   { id: 'overview', label: 'Overview', group: 'Inventory', icon: LayoutDashboard },
@@ -73,6 +82,12 @@ const NAV_ITEMS: Array<{
   { id: 'networking', label: areas.networking, group: 'Services', icon: Cable },
   { id: 'dns', label: areas.dns, group: 'Services', icon: Globe },
   { id: 'applications', label: areas.applications, group: 'Services', icon: Boxes },
+  { id: 'security', label: securityPages.security, group: 'Security and Compliance', icon: ShieldCheck },
+  { id: 'findings', label: securityPages.findings, group: 'Security and Compliance', icon: ClipboardCheck },
+  { id: 'assessments', label: securityPages.assessments, group: 'Security and Compliance', icon: History },
+  { id: 'securityPolicy', label: securityPages.securityPolicy, group: 'Security and Compliance', icon: SlidersHorizontal },
+  { id: 'compliance', label: securityPages.compliance, group: 'Security and Compliance', icon: FileText },
+  { id: 'credentials', label: securityPages.credentials, group: 'Security and Compliance', icon: KeyRound },
   { id: 'monitoring', label: monitoring.monitoring, group: 'Monitoring', icon: Activity },
   { id: 'measurements', label: monitoring.measurements, group: 'Monitoring', icon: ChartColumn },
   { id: 'monitored', label: monitoring.monitored, group: 'Monitoring', icon: Server },
@@ -173,6 +188,7 @@ export function ConsoleShell({
       'Inventory',
       'Services',
       'Monitoring',
+      'Security and Compliance',
       'Operations',
       'Management',
       ...(activeWorkspace.role === 'viewer' ? [] : ['FinOps' as const]),
@@ -197,7 +213,7 @@ export function ConsoleShell({
                       aria-current={active ? 'page' : undefined}
                       aria-label={isCollapsed ? item.label : undefined}
                       disabled={item.disabled}
-                      title={item.disabled ? item.label + ' unavailable in this milestone' : isCollapsed ? item.label : undefined}
+                      title={item.disabled ? item.label + ' unavailable in this milestone' : item.label}
                       onClick={() => {
                         onSelectSection(item.id);
                         onAfterNavigate?.();

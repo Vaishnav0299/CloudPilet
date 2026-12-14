@@ -1,0 +1,27 @@
+# Security assessment architecture
+
+## Boundaries
+
+The Hono router authenticates Better Auth sessions, checks workspace membership in PostgreSQL and enforces a separate security permission for each write. Writes require JSON and validate the supplied Origin. Responses use no-store. The worker accepts only workspace, cloud account and run IDs from BullMQ. It has no connection to the OpenBao service. Its provider registry contains only Mock Cloud. The assessment path never calls a tenant-selected destination.
+
+| Role | Allowed actions |
+| --- | --- |
+| Viewer | Read security results, policies, metadata and advisory guidance |
+| Operator | Also request an assessment, acknowledge, review, request an exception and mark a notice read |
+| Admin or owner | Also configure scheduling and policies, classify false positives, decide another user's exception and link a verified operation |
+
+Infrastructure permissions remain separate. Application membership checks and tenant predicates are required even when the server database role can bypass RLS. The local test installation uses a trusted server connection. A production deployment needs a dedicated database role and process isolation. The security process needs no access to provider secret storage, raw credentials or provider APIs.
+
+## Job lifecycle
+
+The API serializes changes with the existing short workspace transaction. A durable run pins the policy and credential versions. A partial unique index allows only one active run for a workspace and account pair. Another limits running claims to one per workspace. Identical active requests coalesce. A different active scenario conflicts. New requests have a five-second cooldown.
+
+The worker polls every two seconds, selecting up to 30 scheduled sources, 50 expired claims and 100 queued runs, publishing at most one queued job per workspace per pass. The queue uses the run ID for deduplication. Two processors share a limit of five starts per second. The adapter call has up to three attempts, each bounded to four seconds. A claim older than 60 seconds can be recovered up to three total claims. Exhaustion records a failure. Settings accept integer intervals of 1–168 hours or zero to disable. Disconnected scheduled sources are deferred for an hour.
+
+A claim takes a fresh inventory snapshot including resource identifiers and kinds. After collection the transaction checks the claim token, policy, account revision and resource identities again. Changed or invalid scope prevents publication. A complete inventory of 1–100 active resources is required. Unknown kinds become unsupported. Configuration is validated against a closed schema. Evidence is projected into boolean, numeric or null fields. A run publishes results and related events atomically.
+
+## Storage
+
+[Migration 0005](../../packages/db/drizzle/0005_security_foundation.sql) adds a trusted versioned rule catalog, assessment sources and runs, policies, control results, findings, events and exceptions. All eight tables enable RLS and have no browser policies. Composite keys include workspace and account on dependent rows. The rule catalog has no tenant configuration. Finding events also supply the in-app feed through the existing channel and shared read acknowledgement helper. There is no automatic pruning of assessment history in this milestone.
+
+See [rules](RULE_ENGINE.md), [finding lifecycle](FINDINGS.md), [credential metadata](CREDENTIAL_LIFECYCLE.md) and [setup](../SETUP.md#security-assessments).
