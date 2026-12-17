@@ -549,6 +549,7 @@ export const securitySources=pgTable('security_sources',{
  nextAt:instant('next_at'),lastRequest:instant('last_request'),
 },t=>[accountFK(t),primaryKey({columns:[t.workspaceId,t.accountId]}),index('security_due').on(t.nextAt)]).enableRLS();
 export const securityRuns=pgTable('security_runs',{
+ provenance:jsonb('provenance').$type<import('@cloudpilot/shared').SecurityProvenance>(),
  ...scopedAccount(),id:key(),createdAt:created(),trigger:text('trigger').notNull(),scenario:text('scenario').$type<SecurityScenario>().notNull(),
  revision:integer('revision').notNull(),policyVersion:integer('policy_version').notNull(),state:text('state').notNull().default('queued'),
  claim:text('claim'),heartbeat:instant('heartbeat').notNull().defaultNow(),attempts:integer('attempts').notNull().default(0),
