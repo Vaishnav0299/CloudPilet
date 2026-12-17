@@ -10,14 +10,25 @@
 | Accepted Phase 6 | [PR #2](https://github.com/Vaishnav0299/CloudPilot/pull/2) at that SHA passed [verification](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49286143662/job/151641202725) and [Playwright](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49286143662/job/151642056829) |
 | Canonical main and remote HEAD | `0957411a0541e50e86e198865cab1eff157d6d27` passed [verification](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49286178256/job/151641324092) and [Playwright](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49286178256/job/151642168107) |
 | Reconciliation | Both revisions have tree `7cb56ad3434dbcb719617fc2525d6e6c5cb7aca0`. Fast-forwarded the review branch to the accepted merge. Preserved all local changes. Rechecked the canonical repository on 17 December. |
-| Review submission | Local candidate based on the accepted merge. Publication and both new PR jobs are pending at the time of the initial commit. |
+| Review submission | [PR #3](https://github.com/Vaishnav0299/CloudPilot/pull/3) targets main. Source commit [`aff6d42397e030897b1ab0fdbee015993820217a`](https://github.com/Vaishnav0299/CloudPilot/commit/aff6d42397e030897b1ab0fdbee015993820217a), tree `f496d6b1116f20aaa4fe659cbde716b46f1ee6c5`. Published only the authorized review branch. |
 
 The [Phase 6.1 file inventory](PHASE_6_1_REPORT.md#review-inventory) lists the original 46 files. This review adds `.gitattributes`, [the checklist](../PHASE_6_2_CHECKLIST.md), [the operator plan](../security/RELEASE_ACCEPTANCE.md) and this report. Total scope is **31 modified and 19 new files**. The README, implementation plan, setup, prior checklist and provider matrix also include the release gates. The package manifests, pnpm lockfile, first six SQL migrations and [original incident record](PHASE_6_REPORT.md#hosted-migration-incident) are unchanged.
 
 - Reviewed target selection, explicit confirmation, Docker and cluster identity, session pinning, read-only preflight, journal order and digest rejection. Pinned SQL to LF to keep Drizzle hashes stable on Windows. The only new schema field in 0006 is nullable JSONB provenance on security runs.
 - Reviewed provider registration, account and zone validation, credential revision, policy and catalog checks, claim ownership, partial discovery, recurring findings and stale score suppression. The normal worker registers only Mock Cloud for assessment. Dashboard labels distinguish simulated, fixture and unavailable evidence.
 - Reviewed the fixture transport and browser screenshots. The five controls cover minimum TLS, SSL mode, HTTPS redirects, HSTS and DNSSEC. The [provider checklist](../security/RELEASE_ACCEPTANCE.md#cloudflare-live-acceptance-record) links the official endpoints, permissions and plan constraints. There were no live provider requests.
-- Checked the intended patch for unexpected paths, environment values, private keys, token formats, database exports, runtime artifacts and screenshot metadata. Only a comment changed in `.env.example`. The CI file contains disposable loopback test settings. No runtime credentials were identified.
+- The staged whitespace check and 175 relative file links passed for the implementation. Checked all 50 staged paths for unexpected files, environment values, private keys, token formats, database exports, runtime artifacts and screenshot metadata. Only a comment changed in `.env.example`. The CI file contains disposable loopback test settings. No runtime credentials were identified.
+
+## Pull request CI on 17 December
+
+[Run 49969764234](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49969764234) succeeded. Both job checkouts identified GitHub's temporary PR merge commit `08a60218e4ba5383201c2ded11c5496eaa545e22`, combining the source commit above with `0957411a0541e50e86e198865cab1eff157d6d27`. The PR remains open.
+
+| Job | Evidence |
+| --- | --- |
+| [Lint, Typecheck, Build, and Test](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49969764234/job/154024844175) | Success. Dependency install, lint, typecheck, production build and all 161 tests in 25 files passed. |
+| [Playwright End-to-End Smoke](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49969764234/job/154025387942) | Success. Disposable TLS and runtime role checks, seven PostgreSQL migration entries and six guarded browser workflows passed in 1.5 minutes. |
+
+These results cover the exact implementation commit. This evidence update changes only documentation. Consult the [current PR checks](https://github.com/Vaishnav0299/CloudPilot/pull/3/checks) for the latest head and repeat verification after every push.
 
 ## Local verification
 
@@ -68,11 +79,11 @@ The launcher ran `node node_modules/@playwright/test/cli.js test --workers=1 --r
 
 Post-run checks found six disposable workspaces and three mock assessments. All 34 mixed and 34 compliant results matched their own run provenance. All 19 findings were resolved. The intentional failed assessment had no control rows. All eight security tables had RLS and zero policies. The mock revocation and failed collection are expected negative scenarios.
 
-The `build/phase62` paths refer to ephemeral local verification copies, excluded from Git. The [CI workflow](../../.github/workflows/ci.yml) defines the maintained clean-runner setup. The [setup instructions](../SETUP.md) describe local safeguards.
+The `build/phase62` paths refer to ephemeral local verification copies, excluded from Git. After verification, removed the four test containers, three test networks, temporary service copies, test keys and five monitoring files created during the test window. No Docker volumes were deleted. The [CI workflow](../../.github/workflows/ci.yml) defines the maintained clean-runner setup. The [setup instructions](../SETUP.md) describe local safeguards.
 
 ## Release decisions
 
-- **Development** — Local regression, source review and migration safeguards passed. Require both PR jobs for the exact submitted head and independent review before merge. Publication authorization excludes merge and deployment.
+- **Development** — Source review, staged checks, local regression, migration safeguards and both implementation CI jobs passed. Require current head checks and independent review before merge. Publication authorization excludes merge and deployment.
 - **Hosted incident remains open.** The earlier unauthorized execution of 0002–0004 affected 38 additional tables. At last inspection 0005 was pending. 0006 has no hosted approval. No hosted connection was made during this phase. Current journal, grants, exposure, data impact, backups, PITR and recoverability remain unverified. Follow the [owner review](../security/HOSTED_INCIDENT_REVIEW.md) with separately authorized, database-specific read-only access. Preserve evidence and avoid automatic rollback.
 - **Recovery** — The [prior isolated Raft restore](PHASE_6_1_REPORT.md#openbao) used a 44,382-byte synthetic snapshot with matching checksums and verified sentinel recovery. Original vault recovery, credential references and the previously missing operations AppRole remain unverified. No original role, policy, key or volume change was authorized. Verify a protected hosted backup and independent restoration, then the original vault recovery path. Provisioning requires separate approval.
 - **Cloudflare** — Inventory is fixture-tested and read-only. Live inventory needs a specific account and approved scope. Security is fixture-only, with a separate zone and credential acceptance gate. The normal runtime cannot request these assessments. Unsupported providers, real management, intrusive scanning and autonomous remediation remain disabled.

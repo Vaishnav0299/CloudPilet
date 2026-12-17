@@ -10,9 +10,10 @@ See the [operator runbook](security/RELEASE_ACCEPTANCE.md), [capability matrix](
 - [x] Review typed provider evidence, tenant and revision fences, partial collection, finding recurrence, notices, score suppression and source labels.
 - [x] Verify disposable TLS, role separation, root denial, purge and restart persistence.
 - [x] Record the final frozen install, uncached suite and six isolated browser results against the SQL-backed candidate.
-- [ ] Confirm staged file inventory, whitespace, example values, secret and artifact checks.
-- [ ] Publish the authorized review branch and open the proposed PR to main.
-- [ ] Verify both CI jobs for the exact PR head. Repeat after any new push. Require independent review before merge.
+- [x] Confirm staged file inventory, whitespace, example values, secret and artifact checks.
+- [x] Publish the authorized review branch and open [PR #3](https://github.com/Vaishnav0299/CloudPilot/pull/3) to main.
+- [x] Verify [both CI jobs](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49969764234) on implementation head `aff6d42`.
+- [ ] Before merging, confirm the [latest checks](https://github.com/Vaishnav0299/CloudPilot/pull/3/checks), obtain independent review and request merge authorization.
 
 ## Production review
 

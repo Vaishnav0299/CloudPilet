@@ -20,7 +20,7 @@ The [next checklist](PHASE_6_2_CHECKLIST.md) tracks the reviewed patch based on 
 
 ## Open release dependencies
 
-- [ ] Review, commit and submit the Phase 6.1 diff with authorization. Require both CI jobs for the resulting revision.
+- [x] Submitted the reviewed Phase 6.1 changes in [PR #3](https://github.com/Vaishnav0299/CloudPilot/pull/3) after authorization. [Both implementation jobs](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49969764234) passed.
 - [ ] Obtain database owner approval for an exact inspection. Review incident impact, RLS, grants and recovery points. Require separate decisions for any hosted schema changes, restoration or cutover. Keep 0005 and 0006 pending.
 - [ ] Confirm custody and recoverability of an original Raft backup. Separately authorize and verify the missing operations AppRole and any credential rotation.
 - [ ] Authorize a named account and scope for read-only live inventory validation. Separately review security credential isolation, visibility, plan-specific behavior and quotas before considering a live adapter.

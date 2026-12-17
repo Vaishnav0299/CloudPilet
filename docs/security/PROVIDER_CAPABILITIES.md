@@ -15,14 +15,14 @@ The [fixture adapter](CLOUDFLARE_ASSESSMENTS.md) has no live registration. Inven
 
 ## Release capability matrix
 
-Evidence applies to the exact source revision in the [Phase 6.2 report](../testing/PHASE_6_2_REPORT.md). Implemented means a code path exists. Mock-tested covers simulated behavior. Fixture-tested uses controlled transport responses. Locally integrated covers a repository service boundary. CI-verified requires passing jobs for that revision. Live verification requires an approved account, retained evidence and a separate decision for writes.
+[Both jobs passed](https://github.com/Vaishnav0299/CloudPilot/actions/runs/49969764234) on implementation head `aff6d42` in [PR #3](https://github.com/Vaishnav0299/CloudPilot/pull/3). Evidence applies to the exact source revision in the [Phase 6.2 report](../testing/PHASE_6_2_REPORT.md). Implemented means a code path exists. Mock-tested covers simulated behavior. Fixture-tested uses controlled transport responses. Locally integrated covers a repository service boundary. CI-verified requires passing jobs for that revision. Live verification requires an approved account, retained evidence and a separate decision for writes.
 
 | Capability | Implementation and local evidence | CI-verified | Live read-only verified | Live management verified | Release state |
 | --- | --- | --- | --- | --- | --- |
-| Mock Cloud inventory and simulated actions | Implemented, mock-tested, locally integrated | Phase 6 merge only | N/A | N/A | Simulation only |
-| Mock Cloud security and compliance | Implemented, mock-tested, locally integrated | Phase 6 merge only | N/A | N/A | Simulated scores only |
-| Cloudflare inventory | Implemented, fixture-tested, locally integrated through sync and intercepted browser responses | Earlier inventory only | No | No | Read-only adapter, live acceptance pending authorization |
-| Cloudflare zone security | Implemented, fixture-tested, locally integrated with an injected test registry | Pending | No | No | Runtime disabled, pending authorization |
+| Mock Cloud inventory and simulated actions | Implemented, mock-tested, locally integrated | Yes, simulated | N/A | N/A | Simulation only |
+| Mock Cloud security and compliance | Implemented, mock-tested, locally integrated | Yes, simulated | N/A | N/A | Simulated scores only |
+| Cloudflare inventory | Implemented, fixture-tested, locally integrated through sync and intercepted browser responses | Yes, fixtures | No | No | Read-only adapter, live acceptance pending authorization |
+| Cloudflare zone security | Implemented, fixture-tested, locally integrated with an injected test registry | Yes, fixtures | No | No | Runtime disabled, pending authorization |
 | Cloudflare infrastructure operations, firewall, audit and storage controls | Incomplete | No | No | No | Disabled |
 | Other real providers | Incomplete | No | No | No | Disabled |
 | Autonomous remediation and intrusive scanning | Outside scope | N/A | No | No | Disabled |
